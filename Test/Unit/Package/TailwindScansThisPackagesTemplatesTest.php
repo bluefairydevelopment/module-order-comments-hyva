@@ -53,24 +53,21 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
      */
     private static function directives(string $css): string
     {
-        // Not a general block-comment strip. The obvious `!/\*.*?\*/!s` EATS
-        // THE GLOB: `../templates/**/*.phtml` contains `/*` ... `*/`, so a general
-        // block-comment strip rewrites it to `../templates*.phtml` and the test
-        // then reports the package's own templates as uncovered. It did exactly
-        // that on the first run - a red from the instrument, dressed as a red from
-        // the subject. testTheStripperDoesNotEatAGlobstarPath is the control.
-        // Strip either opener, but only when it is followed by whitespace - `/**/` inside a
-        // globstar path is followed by `/`, and survives.
-        return (string) preg_replace('!/\*\*?(?=\s)[\s\S]*?\*/!', '', $css);
+        // A comment starts wherever `/*` stands outside a quoted string, with or without a space after it, and ends at
+        // the next `*/`. The strings have to be passed over: `"../templates/**/*.phtml"` has both in it, and without
+        // that this would find the package's own templates uncovered. testTheStripperDoesNotEatAGlobstarPath is the
+        // control.
+        return (string) preg_replace('~(?:"[^"\n]*"|\'[^\'\n]*\')(*SKIP)(*FAIL)|/\*[\s\S]*?\*/~', '', $css);
     }
 
     /**
-     * Every .phtml under view/frontend/templates, at ANY depth - the denominator the
-     * one-level search space below is held to.
+     * Every .phtml under view/frontend/templates, at any depth.
+     *
+     * @return list<string>
      */
-    private static function everyShippedTemplateCount(): int
+    private static function shippedTemplates(): array
     {
-        $count = 0;
+        $templates = [];
         $files = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator(
                 self::packageRoot() . '/view/frontend/templates',
@@ -79,11 +76,35 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
         );
         foreach ($files as $file) {
             if ($file->isFile() && $file->getExtension() === 'phtml') {
-                $count++;
+                $templates[] = $file->getPathname();
             }
         }
+        // A floor, not an exact count: the point is that an empty search space cannot pass.
+        self::assertGreaterThanOrEqual(2, count($templates), 'fewer templates found than this package ships');
 
-        return $count;
+        return $templates;
+    }
+
+    /**
+     * Does a Tailwind glob, relative to view/frontend/tailwind, match this file? PHP's own glob() reads `**` as `*`
+     * and so stops one directory deep; Tailwind's reaches any depth.
+     */
+    private static function reaches(string $glob, string $file): bool
+    {
+        $parts = [];
+        foreach (explode('/', self::packageRoot() . '/view/frontend/tailwind/' . $glob) as $part) {
+            if ($part === '..') {
+                array_pop($parts);
+            } else {
+                $parts[] = $part;
+            }
+        }
+        $pattern = strtr(
+            preg_quote(implode('/', $parts), '~'),
+            ['\*\*/' => '(?:[^/]+/)*', '\*' => '[^/]*']
+        );
+
+        return preg_match('~^' . $pattern . '$~', $file) === 1;
     }
 
     public function testTheRegistrationFileDeclaresAtLeastOneSourceDirective(): void
@@ -106,40 +127,8 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
         $globs = $m[1];
         self::assertNotEmpty($globs, 'no quoted @source glob to check');
 
-        $templates = glob(self::packageRoot() . '/view/frontend/templates/*/*.phtml') ?: [];
-        // A floor, not an exact count: the point is that an empty search space
-        // cannot pass. Two templates ship in this package (cart/ and checkout/);
-        // if the count ever drops to zero the loop below is trivially satisfied.
-        self::assertGreaterThanOrEqual(
-            2,
-            count($templates),
-            'fewer templates found than this package ships - the search space is wrong'
-        );
-
-        // That search space is one directory deep, because PHP's glob() reads `**` as
-        // `*`; Tailwind's `**` reaches any depth. A template shipped deeper would be
-        // scanned by Tailwind and never examined here, so "every template is covered"
-        // would be a claim about a subset. If this goes red, widen the search - do not
-        // loosen the assertion.
-        self::assertSame(
-            self::everyShippedTemplateCount(),
-            count($templates),
-            'a .phtml ships outside the one-level search space this test examines, so the '
-            . 'coverage loop below no longer reaches every template - widen the search '
-            . '(PHP glob() has no globstar)'
-        );
-
-        $base = self::packageRoot() . '/view/frontend/tailwind/';
-        foreach ($templates as $template) {
-            $covered = false;
-            foreach ($globs as $glob) {
-                foreach (glob($base . $glob) ?: [] as $hit) {
-                    if (realpath($hit) === realpath($template)) {
-                        $covered = true;
-                        break 2;
-                    }
-                }
-            }
+        foreach (self::shippedTemplates() as $template) {
+            $covered = array_filter($globs, static fn (string $glob): bool => self::reaches($glob, $template)) !== [];
             self::assertTrue(
                 $covered,
                 sprintf(
@@ -162,8 +151,7 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
      */
     public function testEveryClassIsLiteralSoTheGlobAloneIsSufficient(): void
     {
-        $templates = glob(self::packageRoot() . '/view/frontend/templates/*/*.phtml') ?: [];
-        self::assertGreaterThanOrEqual(2, count($templates), 'the template search space is empty');
+        $templates = self::shippedTemplates();
 
         $literal = 0;
         foreach ($templates as $template) {
@@ -250,8 +238,7 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
 
     public function testEveryColourUtilityIsOneEveryTailwindBuildDefines(): void
     {
-        $templates = glob(self::packageRoot() . '/view/frontend/templates/*/*.phtml') ?: [];
-        self::assertGreaterThanOrEqual(2, count($templates), 'the template search space is empty');
+        $templates = self::shippedTemplates();
 
         $tokens = [];
         foreach ($templates as $template) {
@@ -304,26 +291,22 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
     {
         $directives = self::directives(self::moduleCss());
         preg_match_all('/@source\s+"([^"]+)"/', $directives, $m);
-        $base = self::packageRoot() . '/view/frontend/tailwind/';
+        self::assertNotEmpty($m[1]);
+        $outside = self::packageRoot() . '/view/frontend/layout/hyva_checkout_cart_index.xml';
+        self::assertFileExists($outside, 'the specimen this control needs does not exist');
 
-        $planted = self::packageRoot() . '/view/frontend/templates/../layout';
-        $outside = realpath($planted . '/hyva_checkout_cart_index.xml');
-        self::assertIsString($outside, 'the specimen this control needs does not exist');
-
-        $reached = false;
-        foreach ($m[1] as $glob) {
-            foreach (glob($base . $glob) ?: [] as $hit) {
-                if (realpath($hit) === $outside) {
-                    $reached = true;
-                }
-            }
-        }
+        $reached = array_filter($m[1], static fn (string $glob): bool => self::reaches($glob, $outside)) !== [];
 
         self::assertFalse(
             $reached,
             'the @source glob matches a layout XML file, so it is broader than intended and '
             . 'this test cannot distinguish a covered template from an uncovered one'
         );
+
+        // CONTROL on depth: `**` reaches a template two directories down, and `*` does not.
+        $deep = self::packageRoot() . '/view/frontend/templates/cart/fields/text.phtml';
+        self::assertTrue(self::reaches('../templates/**/*.phtml', $deep), 'CONTROL: ** did not reach a deeper template');
+        self::assertFalse(self::reaches('../templates/*/*.phtml', $deep), 'CONTROL: * reached a deeper template');
     }
 
     /**
@@ -332,7 +315,7 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
      */
     public function testACommentedOutSourceDoesNotCountAsADeclaration(): void
     {
-        // The stripper claims two openers, `/*` and `/**`. Prove both.
+        // A comment can open with `/*` and with `/**`. Prove both.
         self::assertDoesNotMatchRegularExpression(
             '/@source\b/',
             self::directives("/**\n * See the @source directive.\n */\n"),
@@ -347,6 +330,11 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
             self::directives('/* @source "../templates/*/*.phtml"; */' . "\n"),
             'a @source line commented out with /* */ still counts as a declaration'
         );
+
+        // CSS needs no space after the opener.
+        foreach (['/*@source "../templates/cart/a.phtml";*/', '/**@source "../templates/cart/a.phtml";*/'] as $tight) {
+            self::assertSame('', self::directives($tight), "CONTROL: {$tight} still counts as a declaration");
+        }
 
         $specimen = "/*\n * See the @source directive.\n */\n";
         self::assertDoesNotMatchRegularExpression(
