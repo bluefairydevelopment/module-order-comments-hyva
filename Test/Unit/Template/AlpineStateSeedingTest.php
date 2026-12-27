@@ -139,4 +139,14 @@ class AlpineStateSeedingTest extends TestCase
             'the argument must resolve to the class the template calls getDropdown()/getText() on'
         );
     }
+
+    /** The cart panel holds one shopper's comment, so no page with it may go into the full page cache. */
+    public function testTheCartBlockIsNotCacheable(): void
+    {
+        $layout = simplexml_load_file(self::layoutProvider()['cart'][0]);
+        $blocks = $layout->xpath('//block[@name="bluefairy.ordercomments.cart"]');
+
+        self::assertCount(1, $blocks);
+        self::assertSame('false', (string) $blocks[0]['cacheable']);
+    }
 }

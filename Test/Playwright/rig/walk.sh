@@ -25,6 +25,7 @@ while [ $# -gt 0 ]; do
 done
 case $INSTALL in 249 | 248) ;; *) echo "unknown install $INSTALL" >&2; exit 2 ;; esac
 case $BREAK in - | old-templates | unregistered) ;; *) echo "unknown break $BREAK" >&2; exit 2 ;; esac
+case ${UAT_KEEP:-0} in 0 | 1) ;; *) echo "UAT_KEEP is 0 or 1" >&2; exit 2 ;; esac
 [ -x "${RIG_HOME:-}/bin/rig" ] || { echo "RIG_HOME must be a checkout of magento-rig (bin/rig)" >&2; exit 2; }
 [ -n "${E2E_RUNS:-}" ] || { echo "E2E_RUNS must name the folder for the run folders" >&2; exit 2; }
 rig() { "$RIG_HOME/bin/rig" --host ssh "$@"; }

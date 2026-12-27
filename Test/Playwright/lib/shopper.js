@@ -120,7 +120,8 @@ async function expectValues(fields, { option, label, text }) {
 async function typeAndSee(fields, text) {
     await expect(fields.saved).toBeHidden();
     // On a slow machine a pause between two keys is long enough for a save of its own: this is the one with it all.
-    const hasItAll = (response) => SAVE.test(response.url()) && response.request().postData()?.includes(text);
+    const sentIn = (request) => new URLSearchParams(request.postData() || '').get('order_comment_text');
+    const hasItAll = (response) => SAVE.test(response.url()) && sentIn(response.request()) === text;
     const answer = fields.text.page().waitForResponse(hasItAll);
     await fields.text.selectText();
     await fields.text.pressSequentially(text);
@@ -141,10 +142,11 @@ async function holdSaves(page) {
 }
 
 /**
- * A picture of one part of the page, for the run folder. Hyvä fades from one page to the next with a view transition:
- * until it is over, a picture shows both pages on top of each other.
+ * A picture of one part of the page, for the run folder. What it is taken for, `shows`, is still there afterwards: a
+ * message that went away meanwhile would leave a picture of an empty line. Hyvä fades
+ * from one page to the next with a view transition: until it is over, a picture shows both pages on top of each other.
  */
-async function picture(testInfo, step, part) {
+async function picture(testInfo, step, part, shows = part) {
     const page = part.page();
     await page.evaluate(() => document.fonts.ready.then(() => true));
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -155,10 +157,9 @@ async function picture(testInfo, step, part) {
         return parts.filter((part) => part.startsWith('::view-transition')).length;
     };
     await expect.poll(fading).toBe(0);
-    await testInfo.attach(`step ${step}`, {
-        body: await part.screenshot({ animations: 'disabled' }),
-        contentType: 'image/png'
-    });
+    const body = await part.screenshot({ animations: 'disabled' });
+    expect(await shows.isVisible(), `the picture ${step} shows what it is taken for`).toBe(true);
+    await testInfo.attach(`step ${step}`, { body, contentType: 'image/png' });
 }
 
 module.exports = {

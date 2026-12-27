@@ -85,56 +85,160 @@ if (!$dropdownEnabled && !$textEnabled) {
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
-$charsLeft = max(0, $charLimit - mb_strlen($currentText));
+// The browser counts a line break as one character. A comment saved by another page can have it as two.
+$charsLeft = max(0, $charLimit - mb_strlen(str_replace("\r\n", "\n", $currentText)));
 
 $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
+$saveError = (string) __('Could not save. Please try again.');
+
+/*
+ * "required" is what a screen reader announces. The browser does not enforce it here, because the fields are in no
+ * form: the base module checks required fields when the order is placed. The asterisk is for the eye only.
+ */
 ?>
 <script>
 (function () {
     'use strict';
 
     const TYPING_PAUSE = 800;
+    const SAVED_SHOWN_FOR = 2000;
+    // What a browser still sends for a page that has gone. It refuses a larger body with keepalive.
+    const KEEPALIVE_LIMIT = 64 * 1024;
+
+    /*
+     * This belongs to the page and not to one panel: Hyvä puts a new panel on the page whenever the cart changes, and
+     * its HTML can be older than what the shopper has typed since.
+     */
+    const values = {};
+    const unsaved = new Set();
+    let request = null;
+    let typingTimer = null;
+    let savedTimer = null;
+    let status = '';
+    let message = '';
+    let panel = null;
+    let root = null;
+
+    function enter(field) {
+        values[field.name] = field.value;
+        unsaved.add(field.name);
+    }
+
+    function hasNews() {
+        return [...unsaved].some((name) => !request || request.values[name] !== values[name]);
+    }
+
+    /*
+     * One request at a time, so that an older value never arrives after a newer one: the answer sends what has changed
+     * since. A page that is being left cannot wait for it. Then two requests can be under way, and the store takes them
+     * in the order they arrive, because Magento lets the requests of one session wait for each other. Without session
+     * locking that order is not certain.
+     */
+    function save(isLeaving) {
+        clearTimeout(typingTimer);
+        typingTimer = null;
+        if (hasNews() && (isLeaving || !request)) {
+            send();
+        }
+    }
+
+    // Only fields the shopper changed are sent. The store leaves a field that is not sent as it is.
+    function send() {
+        const sent = { values: {} };
+        const body = new URLSearchParams({ form_key: hyva.getFormKey() });
+
+        unsaved.forEach((name) => {
+            sent.values[name] = values[name];
+            body.append(name, values[name]);
+        });
+        request = sent;
+        show('saving');
+
+        fetch(root.dataset.saveUrl, {
+            method: 'POST',
+            body: body,
+            keepalive: body.toString().length <= KEEPALIVE_LIMIT
+        })
+            .then((response) => (response.ok ? response.json() : null))
+            .catch(() => null)
+            .then((answer) => onAnswer(sent, answer || {}));
+    }
+
+    function onAnswer(answered, answer) {
+        // A newer request carries everything this one did.
+        if (answered !== request) {
+            return;
+        }
+        const isOutdated = hasNews();
+
+        request = null;
+        if (answer.success) {
+            Object.keys(answered.values)
+                .filter((name) => answered.values[name] === values[name])
+                .forEach((name) => unsaved.delete(name));
+        }
+        if (!isOutdated) {
+            // The store's own message says what is wrong, also when trying again does not help.
+            show(answer.success ? 'saved' : 'error', answer.message);
+        } else if (typingTimer === null) {
+            send();
+        }
+    }
+
+    // "Saved" goes away by itself. An error stays until the next save starts.
+    function show(newStatus, newMessage) {
+        clearTimeout(savedTimer);
+        status = newStatus;
+        message = newMessage || root.dataset.saveError;
+        if (status === 'saved') {
+            savedTimer = setTimeout(() => show(''), SAVED_SHOWN_FOR);
+        }
+        updatePanel();
+    }
+
+    function updatePanel() {
+        panel.saving = status === 'saving';
+        panel.saved = status === 'saved';
+        panel.error = status === 'error';
+        panel.message = message;
+    }
 
     function blueFairyCartOrderComment() {
-        let saveTimer = null;
-        let statusTimer = null;
-        let isSending = false;
-        let isSaveWaiting = false;
-        let lastRequest = 0;
-        let saveBeforeLeaving = null;
-
         return {
             remainingChars: 0,
             saving: false,
             saved: false,
             error: false,
+            message: '',
             init() {
-                saveBeforeLeaving = () => {
-                    if (saveTimer !== null || isSaveWaiting) {
-                        this.send(true);
+                panel = this;
+                root = this.$root;
+                root.querySelectorAll('select, textarea').forEach((field) => {
+                    if (field.name in values && field.value !== values[field.name]) {
+                        field.value = values[field.name];
+                        enter(field);
                     }
-                };
-                // keepalive lets this request finish after the page is gone.
-                window.addEventListener('pagehide', saveBeforeLeaving);
+                });
                 this.countChars();
+                updatePanel();
+                save(false);
             },
             destroy() {
-                window.removeEventListener('pagehide', saveBeforeLeaving);
-                saveBeforeLeaving();
-                clearTimeout(statusTimer);
-                // An answer that is still to come has nothing left to update.
-                lastRequest++;
+                save(false);
+            },
+            onOptionChange() {
+                enter(this.$event.target);
+                save(false);
             },
             onTextInput() {
+                enter(this.$event.target);
                 this.countChars();
-                clearTimeout(saveTimer);
-                saveTimer = setTimeout(() => this.save(), TYPING_PAUSE);
+                clearTimeout(typingTimer);
+                typingTimer = setTimeout(() => save(false), TYPING_PAUSE);
             },
-            onTextChange() {
-                // The shopper has left the field: no need to wait for the pause.
-                if (saveTimer !== null) {
-                    this.save();
-                }
+            // Without a change since the last save this does nothing. After a failed save it tries again.
+            onFieldLeft() {
+                save(false);
             },
             countChars() {
                 const text = this.$root.querySelector('[name="order_comment_text"]');
@@ -142,64 +246,26 @@ $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
                 if (text && text.maxLength > 0) {
                     this.remainingChars = Math.max(0, text.maxLength - text.value.length);
                 }
-            },
-            save() {
-                clearTimeout(saveTimer);
-                saveTimer = null;
-                // One request at a time, so that an older value never arrives after a newer one.
-                if (isSending) {
-                    isSaveWaiting = true;
-                    return;
-                }
-                this.send(false);
-            },
-            send(isLeaving) {
-                const request = ++lastRequest;
-                const body = new FormData();
-
-                clearTimeout(saveTimer);
-                saveTimer = null;
-                isSaveWaiting = false;
-                isSending = true;
-                this.showStatus('saving');
-
-                body.append('form_key', hyva.getFormKey());
-                // A field that is switched off is not on the page and not sent, so its stored value stays.
-                this.$root.querySelectorAll('select, textarea').forEach((field) => {
-                    body.append(field.name, field.value);
-                });
-
-                fetch(this.$root.dataset.saveUrl, { method: 'POST', body: body, keepalive: isLeaving })
-                    .then((response) => (response.ok ? response.json() : null))
-                    .then((data) => Boolean(data && data.success))
-                    .catch(() => false)
-                    .then((isSaved) => {
-                        if (request !== lastRequest) {
-                            return;
-                        }
-                        isSending = false;
-                        if (isSaveWaiting) {
-                            this.send(false);
-                            return;
-                        }
-                        this.showStatus(isSaved ? 'saved' : 'error');
-                    });
-            },
-            showStatus(status) {
-                clearTimeout(statusTimer);
-                this.saving = status === 'saving';
-                this.saved = status === 'saved';
-                this.error = status === 'error';
-                if (this.saved || this.error) {
-                    statusTimer = setTimeout(() => this.showStatus(''), this.saved ? 2000 : 3000);
-                }
             }
         };
     }
 
-    const register = () => Alpine.data('blueFairyCartOrderComment', blueFairyCartOrderComment);
+    const register = () => {
+        /*
+         * Without a strict policy Hyvä runs this script again with every new panel. The first run has what the shopper
+         * entered, so it stays the only one. Alpine's store is where a later run can see that there was one: this
+         * function's own variables are new each time, and the panel is replaced.
+         */
+        if (Alpine.store('blueFairyCartOrderComment')) {
+            return;
+        }
+        Alpine.store('blueFairyCartOrderComment', { isRegistered: true });
+        Alpine.data('blueFairyCartOrderComment', blueFairyCartOrderComment);
+        // The first comes before the request for the next page. Browsers on phones often send only the second.
+        window.addEventListener('beforeunload', () => save(true));
+        window.addEventListener('pagehide', () => save(true));
+    };
 
-    // Alpine is already there when the cart replaces its content without loading the page again.
     if (window.Alpine) {
         register();
     } else {
@@ -211,6 +277,7 @@ $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
 
 <div x-data="blueFairyCartOrderComment"
      data-save-url="<?= $escaper->escapeUrl($saveUrl) ?>"
+     data-save-error="<?= $escaper->escapeHtmlAttr($saveError) ?>"
      class="bluefairy-order-comment mt-6 mb-6 p-5 bg-white border border-gray-300 rounded-lg">
 
     <h3 class="text-lg font-semibold text-gray-800 mb-3">
@@ -222,12 +289,14 @@ $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
             <label class="label block mb-1 text-sm font-medium text-gray-700"
                    for="cart_order_comment_dropdown">
                 <span><?= $escaper->escapeHtml($dropdownLabel) ?></span>
+                <?php if ($dropdownRequired): ?><span class="text-red-600" aria-hidden="true">*</span><?php endif; ?>
             </label>
             <div class="control">
                 <select id="cart_order_comment_dropdown"
                         name="order_comment_dropdown"
                         class="form-select w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
-                        @change="save"
+                        @change="onOptionChange"
+                        @blur="onFieldLeft"
                         <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
                     <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
                     <?php foreach ($dropdownValues as $option): ?>
@@ -246,6 +315,7 @@ $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
             <label class="label block mb-1 text-sm font-medium text-gray-700"
                    for="cart_order_comment_text">
                 <span><?= $escaper->escapeHtml($textLabel) ?></span>
+                <?php if ($textRequired): ?><span class="text-red-600" aria-hidden="true">*</span><?php endif; ?>
             </label>
             <div class="control">
                 <?php /* escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&". */ ?>
@@ -254,13 +324,16 @@ $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
                           rows="3"
                           class="form-textarea w-full border border-gray-300 rounded-md px-3 py-2 text-sm resize-y"
                           @input="onTextInput"
-                          @change="onTextChange"
+                          @blur="onFieldLeft"
                           <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
-                          <?php if ($charLimit > 0): ?>maxlength="<?= (int) $charLimit ?>"<?php endif; ?>
+                          <?php if ($charLimit > 0): ?>
+                              maxlength="<?= (int) $charLimit ?>"
+                              aria-describedby="cart_order_comment_text_left"
+                          <?php endif; ?>
                           placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions or notes for your order...')) ?>"
                 ><?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
-                    <span class="text-xs text-gray-400">
+                    <span id="cart_order_comment_text_left" class="text-xs text-gray-600">
                         <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
                         <?= $escaper->escapeHtml(__('characters remaining')) ?>
                     </span>
@@ -269,9 +342,11 @@ $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
         </div>
     <?php endif; ?>
 
+    <?php /* The space at the end is always there and keeps the height of the line, so no message moves the cart. */ ?>
     <div class="flex justify-between mt-1" aria-live="polite">
-        <span x-show="saving" x-cloak class="text-xs text-gray-400"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
-        <span x-show="saved" x-cloak x-transition class="text-xs text-green-600"><?= $escaper->escapeHtml(__('Saved')) ?></span>
-        <span x-show="error" x-cloak x-transition class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Could not save. Please try again.')) ?></span>
+        <span x-show="saving" x-cloak class="text-xs text-gray-600"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
+        <span x-show="saved" x-cloak class="text-xs text-green-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
+        <span x-show="error" x-cloak x-text="message" class="text-xs text-red-600"><?= $escaper->escapeHtml($saveError) ?></span>
+        <span class="text-xs" aria-hidden="true">&nbsp;</span>
     </div>
 </div>

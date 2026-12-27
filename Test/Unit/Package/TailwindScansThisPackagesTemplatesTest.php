@@ -142,6 +142,30 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
     }
 
     /**
+     * A Hyvä theme built with Tailwind 3 reads tailwind.config.js of each module and not module.css.
+     */
+    public function testTheTailwind3ConfigReachesEveryTemplateThisPackageShips(): void
+    {
+        $file = self::packageRoot() . '/view/frontend/tailwind/tailwind.config.js';
+        self::assertFileExists($file);
+        $config = self::directives((string) file_get_contents($file));
+        self::assertSame(
+            1,
+            preg_match('/module\.exports\s*=\s*\{\s*content:\s*\[([^\]]+)\]/', $config, $content),
+            'tailwind.config.js exports no content list'
+        );
+        preg_match_all('/[\'"]([^\'"]+)[\'"]/', $content[1], $globs);
+
+        foreach (self::shippedTemplates() as $template) {
+            self::assertNotSame(
+                [],
+                array_filter($globs[1], static fn (string $glob): bool => self::reaches($glob, $template)),
+                basename(dirname($template)) . '/' . basename($template) . ' is not in the content list'
+            );
+        }
+    }
+
+    /**
      * module.css says the glob is SUFFICIENT because every class in these templates is written
      * literally in a class="..." attribute - no `:class`, no `x-bind:class`, no `classList` - and
      * so no `@source inline()` entries are needed. That is a claim about the templates, made in

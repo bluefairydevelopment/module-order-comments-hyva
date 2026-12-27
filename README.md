@@ -34,11 +34,11 @@ Then rebuild the Hyvä theme's CSS (`npm run build` in the theme's `web/tailwind
 
 ## What It Does
 
-- **Cart page:** adds the comment panel (`bluefairy.ordercomments.cart`) to the `checkout.cart.form.before` container, when Order Comments is enabled and **Show on Cart Page** is on. The comment is saved to the cart through the base module's `bluefairy_ordercomments/cart/saveComment` endpoint: an option when it is picked, the text when the shopper stops typing or leaves the field or the page. "Saving...", "Saved" or "Could not save. Please try again." tells the shopper what happened, whichever of the two fields is on.
+- **Cart page:** adds the comment panel (`bluefairy.ordercomments.cart`) to the `checkout.cart.form.before` container, when Order Comments is enabled and **Show on Cart Page** is on. The comment is saved to the cart through the base module's `bluefairy_ordercomments/cart/saveComment` endpoint: an option when it is picked, the text when the shopper stops typing or leaves the field or the page. "Saving...", "Saved" or the reason why it could not be saved tells the shopper what happened, whichever of the two fields is on. What could not be saved is sent again with the next change, or when the shopper leaves the field or the page.
 - **Checkout (Hyvä Checkout):** adds the comment fields (`bluefairy.ordercomments.hyva.checkout`) to the payment step, inside `hyva.checkout.payment.method.list`. When the browser event `checkout:payment:before-submit` is sent, they add both values to the payment's `extension_attributes`. **The checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them.**
 - Both forms show the value the cart already holds, mark fields `required` when the base module's configuration says so, and limit the text to the configured character limit.
 - The templates are written for a strict Content Security Policy, without `unsafe-inline` and `unsafe-eval` (Hyvä's `Hyva/default-csp` theme and the CSP build of Alpine.js), and for a store without one (`Hyva/default`).
-- An observer on Hyvä's config generator registers this module's `view/frontend/tailwind/module.css`, whose `@source` covers this module's templates, so the theme build includes their classes.
+- An observer on Hyvä's config generator registers this module's `view/frontend/tailwind/module.css`, whose `@source` covers this module's templates, so the theme build includes their classes. Themes built with Tailwind CSS 3 read `tailwind.config.js` in the same directory instead.
 
 ---
 

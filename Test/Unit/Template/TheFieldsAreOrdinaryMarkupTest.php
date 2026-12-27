@@ -85,6 +85,53 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         self::assertSame(1, $required->query('//textarea[@required]')->length);
     }
 
+    /** An asterisk for the eye, on the required field only. A screen reader announces the attribute instead. */
+    public function testTheCartShowsWhichFieldIsRequired(): void
+    {
+        $mark = static fn (string $field): string => '//label[@for="cart_order_comment_' . $field . '"]'
+            . '/span[@aria-hidden="true"][text()="*"]';
+        foreach (['isDropdownRequired' => ['dropdown', 'text'], 'isTextRequired' => ['text', 'dropdown']] as $on => $of) {
+            $page = $this->page($this->render('cart', [$on => true]));
+            self::assertSame(1, $page->query($mark($of[0]))->length, $on);
+            self::assertSame(0, $page->query($mark($of[1]))->length, $on);
+        }
+    }
+
+    public function testTheCartTextIsDescribedByItsCounter(): void
+    {
+        $page = $this->page($this->render('cart'));
+        $id = $page->evaluate('string(//textarea/@aria-describedby)');
+        self::assertNotSame('', $id);
+        self::assertStringContainsString(
+            'characters remaining',
+            $page->evaluate('string(//*[@id="' . $id . '"])')
+        );
+
+        $free = $this->page($this->render('cart', ['getCharLimit' => 0]));
+        self::assertSame(0, $free->query('//textarea[@aria-describedby]')->length, 'there is no counter to point to');
+    }
+
+    /** The browser counts a line break as one character, also when the cart holds it as two. */
+    public function testTheCartCounterCountsALineBreakOnce(): void
+    {
+        foreach (["Ring\ntwice", "Ring\r\ntwice"] as $text) {
+            $page = $this->page($this->render('cart', ['getCharLimit' => 40], ['', $text]));
+            self::assertSame('30', $page->evaluate('string(//*[@x-text="remainingChars"])'));
+        }
+    }
+
+    /** Text of at least 4.5:1 on the white panel. text-gray-400 has 2.5:1 and text-green-600 3.3:1. */
+    public function testTheSmallTextOfTheCartIsDarkEnough(): void
+    {
+        $page = $this->page($this->render('cart'));
+        $colours = [];
+        foreach ($page->query('//span[contains(@class, "text-xs")][not(@aria-hidden)]') as $text) {
+            preg_match('/\btext-[a-z]+-\d+\b/', $text->getAttribute('class'), $colour);
+            $colours[] = $colour[0] ?? '';
+        }
+        self::assertSame(['text-gray-600', 'text-gray-600', 'text-green-700', 'text-red-600'], $colours);
+    }
+
     /**
      * The three messages belong to the panel. A store with one field shows them too.
      */
@@ -95,7 +142,7 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
             self::assertSame(1, $page->query('//select | //textarea')->length);
             self::assertSame(1, $page->query('//' . $field)->length);
             $messages = [];
-            foreach ($page->query('//*[@aria-live="polite"]/span') as $message) {
+            foreach ($page->query('//*[@aria-live="polite"]/span[@x-show]') as $message) {
                 $messages[$message->getAttribute('x-show')] = $message->textContent;
             }
             self::assertSame(
@@ -103,6 +150,14 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
                 $messages,
                 "the store has only the {$field}"
             );
+            self::assertSame(
+                'Could not save. Please try again.',
+                $page->evaluate('string(//*[@x-data]/@data-save-error)')
+            );
+            // Something that is always there keeps the height of the line, or each message moves the cart.
+            $space = $page->query('//*[@aria-live="polite"]/span[not(@x-show)]');
+            self::assertSame(1, $space->length);
+            self::assertSame("\u{A0}", $space->item(0)->textContent);
         }
     }
 

@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const SAVE_ERROR = 'Could not save. Please try again.';
 const SAVE_URL = 'https://store.invalid/bluefairy_ordercomments/cart/saveComment/';
 const DROPDOWN = 'order_comment_dropdown';
 const TEXT = 'order_comment_text';
@@ -60,7 +61,14 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false } = {}) 
         }
     };
     const registered = {};
-    const Alpine = { data: (name, factory) => (registered[name] = factory) };
+    const stores = {};
+    const Alpine = {
+        data(name, factory) {
+            assert.ok(!(name in registered), `${name} registered twice`);
+            registered[name] = factory;
+        },
+        store: (name, value) => (value === undefined ? stores[name] : (stores[name] = value))
+    };
     const window = {
         addEventListener: (name, run) => (listeners[name] ||= new Set()).add(run),
         removeEventListener: (name, run) => listeners[name]?.delete(run)
@@ -70,23 +78,19 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false } = {}) 
     if (alpineIsRunning) {
         window.Alpine = Alpine;
     }
-    vm.runInNewContext(scriptOf(template), {
+    const context = vm.createContext({
         window,
         Alpine,
         hyva: { getFormKey: () => 'key-of-the-shopper' },
-        FormData: class {
-            entries = [];
-            append(name, value) {
-                this.entries.push([name, value]);
-            }
-        },
+        URLSearchParams,
         fetch: (url, options) =>
             new Promise((resolve, reject) => {
                 requests.push({
                     url,
                     method: options.method,
                     keepalive: options.keepalive,
-                    sent: Object.fromEntries(options.body.entries),
+                    sent: Object.fromEntries(options.body),
+                    raw: options.body.toString(),
                     answer: (json) => resolve({ ok: true, json: async () => json }),
                     answerWith: (response) => resolve(response),
                     fail: () => reject(new TypeError('Failed to fetch'))
@@ -98,44 +102,69 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false } = {}) 
         },
         clearTimeout: (id) => timers.delete(id)
     });
+    const runScript = () => vm.runInContext(scriptOf(template), context);
+
+    runScript();
     if (!alpineIsRunning) {
         assert.deepEqual(registered, {}, 'registered before Alpine was there');
         dispatch('alpine:init');
     }
 
-    const elements = Object.entries(fields).map(([name, [value, limit = -1]]) => ({ name, value, maxLength: limit }));
     const names = Object.keys(registered);
 
     assert.equal(names.length, 1, 'one component expected');
-    const component = registered[names[0]]();
 
-    component.$root = {
-        dataset: { saveUrl: SAVE_URL, ...dataset },
-        querySelector: (selector) => elements.find(({ name }) => selector === `[name="${name}"]`) || null,
-        querySelectorAll: (selector) => {
-            assert.equal(selector, 'select, textarea');
-            return elements;
-        }
-    };
-    component.init();
+    /** Alpine starts the component on a panel with these fields. */
+    function start(shown) {
+        const component = registered[names[0]]();
+        const elements = Object.entries(shown).map(([name, [value, maxLength = -1]]) => ({ name, value, maxLength }));
+
+        component.$root = {
+            dataset: { saveUrl: SAVE_URL, saveError: SAVE_ERROR, ...dataset },
+            querySelector: (selector) => elements.find(({ name }) => selector === `[name="${name}"]`) || null,
+            querySelectorAll: (selector) => {
+                assert.equal(selector, 'select, textarea');
+                return elements;
+            }
+        };
+        component.init();
+        return { component, elements };
+    }
 
     return {
-        component,
+        ...start(fields),
         name: names[0],
         requests,
         clock,
         dispatch,
         listening: (name) => listeners[name]?.size || 0,
-        field: (name) => elements.find((element) => element.name === name),
+        field(name) {
+            return this.elements.find((element) => element.name === name);
+        },
         type(value) {
+            this.component.$event = { target: this.field(TEXT) };
             this.field(TEXT).value = value;
-            component.onTextInput();
+            this.component.onTextInput();
         },
         choose(value) {
+            this.component.$event = { target: this.field(DROPDOWN) };
             this.field(DROPDOWN).value = value;
-            component.save();
+            this.component.onOptionChange();
         },
-        status: () => ['saving', 'saved', 'error'].filter((name) => component[name]).join(' ')
+        status() {
+            return ['saving', 'saved', 'error'].filter((name) => this.component[name]).join(' ');
+        },
+        /** Hyvä puts a new cart on the page. A store without a strict policy runs its scripts again. */
+        replace(shown, { runsScripts }) {
+            const old = this.component;
+
+            if (runsScripts) {
+                window.Alpine = Alpine;
+                runScript();
+            }
+            Object.assign(this, start(shown));
+            old.destroy();
+        }
     };
 }
 
@@ -188,37 +217,42 @@ test('cart: typing is saved once, 800 ms after the last key', () => {
         {
             url: SAVE_URL,
             method: 'POST',
-            keepalive: false,
-            sent: { form_key: 'key-of-the-shopper', [DROPDOWN]: '', [TEXT]: 'Ring twice.' }
+            keepalive: true,
+            sent: { form_key: 'key-of-the-shopper', [TEXT]: 'Ring twice.' }
         }
     );
 });
 
-test('cart: a chosen option is saved at once, with the text', () => {
+test('cart: a chosen option is saved at once, without the text nobody changed', () => {
     const page = open('cart', { [DROPDOWN]: [''], [TEXT]: ['Ring twice.', 120] });
 
     page.choose('door');
     assert.equal(page.requests.length, 1);
-    assert.equal(page.requests[0].sent[DROPDOWN], 'door');
-    assert.equal(page.requests[0].sent[TEXT], 'Ring twice.');
+    assert.deepEqual(page.requests[0].sent, { form_key: 'key-of-the-shopper', [DROPDOWN]: 'door' });
 });
 
-test('cart: leaving the field saves what is waiting, and nothing twice', () => {
+test('cart: a line break is sent as one character', () => {
     const page = cart();
 
-    page.type('Ring twice.');
-    page.component.onTextChange();
-    assert.equal(page.requests.length, 1);
+    page.type('Ring\ntwice.');
     page.clock.pass(800);
-    page.component.onTextChange();
-    assert.equal(page.requests.length, 1);
+    assert.equal(page.requests[0].raw, `form_key=key-of-the-shopper&${TEXT}=Ring%0Atwice.`);
 });
 
-test('cart: a field that is switched off is not sent', () => {
-    const page = open('cart', { [DROPDOWN]: [''] });
+test('cart: leaving the field saves what is waiting, and nothing twice', async () => {
+    const page = cart();
 
-    page.choose('door');
-    assert.deepEqual(Object.keys(page.requests[0].sent), ['form_key', DROPDOWN]);
+    page.component.onFieldLeft();
+    assert.equal(page.requests.length, 0, 'nothing was entered');
+    page.type('Ring twice.');
+    page.component.onFieldLeft();
+    assert.equal(page.requests.length, 1);
+    page.clock.pass(800);
+    page.component.onFieldLeft();
+    page.requests[0].answer({ success: true });
+    await settle();
+    page.component.onFieldLeft();
+    assert.equal(page.requests.length, 1);
 });
 
 test('cart: a save that worked says so for two seconds', async () => {
@@ -245,21 +279,64 @@ const FAILURES = {
 };
 
 for (const [name, answer] of Object.entries(FAILURES)) {
-    test(`cart: a save that failed says so for three seconds: ${name}`, async () => {
+    test(`cart: a save that failed says so until the next one, which has its values too: ${name}`, async () => {
         const page = cart();
 
         page.choose('door');
         answer(page.requests[0]);
         await settle();
         assert.equal(page.status(), 'error');
-        page.clock.pass(2999);
+        assert.equal(page.component.message, SAVE_ERROR);
+        page.clock.pass(60_000);
         assert.equal(page.status(), 'error');
-        page.clock.pass(1);
-        assert.equal(page.status(), '');
+        assert.equal(page.requests.length, 1, 'it does not try again by itself');
 
-        page.choose('neighbour');
-        assert.equal(page.requests.length, 2, 'the next save goes out');
+        page.type('Ring twice.');
+        page.clock.pass(800);
         assert.equal(page.status(), 'saving');
+        assert.deepEqual(page.requests[1].sent, {
+            form_key: 'key-of-the-shopper',
+            [DROPDOWN]: 'door',
+            [TEXT]: 'Ring twice.'
+        });
+    });
+}
+
+test('cart: the message of the store takes the place of ours, for that failure only', async () => {
+    const page = cart();
+
+    page.choose('door');
+    page.requests[0].answer({ success: false, message: 'No active cart.' });
+    await settle();
+    assert.equal(page.status(), 'error');
+    assert.equal(page.component.message, 'No active cart.');
+    page.component.onFieldLeft();
+    page.requests[1].fail();
+    await settle();
+    assert.equal(page.component.message, SAVE_ERROR);
+});
+
+const LEAVING = {
+    'the field': (page) => page.component.onFieldLeft(),
+    'the page': (page) => page.dispatch('beforeunload'),
+    'the page, on a phone': (page) => page.dispatch('pagehide'),
+    'the panel, which Hyvä takes away': (page) => page.component.destroy()
+};
+
+for (const [name, leave] of Object.entries(LEAVING)) {
+    test(`cart: what failed is sent again on leaving ${name}, until it is saved`, async () => {
+        const page = cart();
+
+        page.choose('door');
+        page.requests[0].fail();
+        await settle();
+        leave(page);
+        assert.equal(page.requests.length, 2);
+        assert.equal(page.requests[1].sent[DROPDOWN], 'door');
+        page.requests[1].answer({ success: true });
+        await settle();
+        leave(page);
+        assert.equal(page.requests.length, 2);
     });
 }
 
@@ -285,6 +362,19 @@ test('cart: changes during a save go out after it, once, with the newest values'
     assert.equal(page.requests.length, 2);
 });
 
+test('cart: an answer does not send a text the shopper is still typing', async () => {
+    const page = cart();
+
+    page.choose('door');
+    page.type('Ri');
+    page.requests[0].answer({ success: true });
+    await settle();
+    assert.equal(page.requests.length, 1);
+    page.type('Ring twice.');
+    page.clock.pass(800);
+    assert.deepEqual(page.requests[1].sent, { form_key: 'key-of-the-shopper', [TEXT]: 'Ring twice.' });
+});
+
 test('cart: a message is not cut short by the timer of the one before it', async () => {
     const page = cart();
 
@@ -301,29 +391,48 @@ test('cart: a message is not cut short by the timer of the one before it', async
     assert.equal(page.status(), 'saved');
 });
 
-test('cart: leaving the page sends what is waiting, in a request that outlives the page', () => {
+test('cart: leaving the page sends what is waiting, once, in a request that outlives the page', () => {
     const page = cart();
 
+    page.dispatch('beforeunload');
     page.dispatch('pagehide');
     assert.equal(page.requests.length, 0, 'nothing was waiting');
 
     page.type('Ring twice.');
-    page.dispatch('pagehide');
-    assert.equal(page.requests.length, 1);
+    page.dispatch('beforeunload');
+    assert.equal(page.requests.length, 1, 'before the request for the next page');
     assert.equal(page.requests[0].keepalive, true);
     assert.equal(page.requests[0].sent[TEXT], 'Ring twice.');
+    page.dispatch('pagehide');
     page.clock.pass(800);
     assert.equal(page.requests.length, 1, 'and not again');
 });
 
-test('cart: leaving during a save sends the newer values, and the older answer changes nothing', async () => {
+test('cart: a text too long for a request that outlives the page is still sent', () => {
+    const page = open('cart', { [TEXT]: [''] });
+    const rest = 64 * 1024 - `form_key=key-of-the-shopper&${TEXT}=`.length;
+
+    page.type('a'.repeat(rest));
+    page.component.onFieldLeft();
+    assert.equal(page.requests[0].raw.length, 64 * 1024);
+    assert.equal(page.requests[0].keepalive, true);
+
+    const longer = open('cart', { [TEXT]: [''] });
+
+    longer.type('a'.repeat(rest + 1));
+    longer.component.onFieldLeft();
+    assert.equal(longer.requests[0].keepalive, false);
+});
+
+test('cart: leaving during a save sends all that is not saved, and the older answer changes nothing', async () => {
     const page = cart();
 
     page.choose('door');
-    page.choose('neighbour');
-    page.dispatch('pagehide');
+    page.type('Ring twice.');
+    page.dispatch('beforeunload');
     assert.equal(page.requests.length, 2);
-    assert.equal(page.requests[1].sent[DROPDOWN], 'neighbour');
+    assert.equal(page.requests[1].sent[DROPDOWN], 'door');
+    assert.equal(page.requests[1].sent[TEXT], 'Ring twice.');
     page.requests[0].answer({ success: false });
     await settle();
     assert.equal(page.status(), 'saving');
@@ -332,31 +441,53 @@ test('cart: leaving during a save sends the newer values, and the older answer c
     assert.equal(page.status(), 'saved');
 });
 
-test('cart: destroy() saves what is waiting and leaves no timer and no listener', async () => {
+for (const runsScripts of [false, true]) {
+    const store = runsScripts ? 'a store that runs the script again' : 'a store with a strict policy';
+
+    test(`cart: text typed while Hyvä replaces the cart stays on the page and is saved: ${store}`, async () => {
+        const page = cart();
+        const stale = { [DROPDOWN]: ['door'], [TEXT]: ['', 120] };
+
+        page.type('Ring twice.');
+        page.replace(stale, { runsScripts });
+        assert.equal(page.field(TEXT).value, 'Ring twice.');
+        assert.equal(page.component.remainingChars, 109);
+        assert.equal(page.field(DROPDOWN).value, 'door', 'what the shopper did not touch comes from the store');
+        assert.equal(page.requests.length, 1);
+        assert.equal(page.requests[0].sent[TEXT], 'Ring twice.');
+        assert.equal(page.status(), 'saving');
+        page.requests[0].answer({ success: true });
+        await settle();
+        assert.equal(page.status(), 'saved', 'the new panel shows it');
+        assert.equal(page.listening('beforeunload'), 1);
+
+        // Saved, but the HTML that comes now was made before that.
+        page.replace(stale, { runsScripts });
+        assert.equal(page.field(TEXT).value, 'Ring twice.');
+        page.choose('neighbour');
+        assert.ok(page.requests.every(({ sent }) => !(TEXT in sent) || sent[TEXT] === 'Ring twice.'));
+    });
+
+    test(`cart: a save that fails after its panel has gone is shown in the new one: ${store}`, async () => {
+        const page = cart();
+
+        page.choose('door');
+        page.replace({ [DROPDOWN]: ['door'], [TEXT]: ['', 120] }, { runsScripts });
+        assert.equal(page.requests.length, 1);
+        page.requests[0].fail();
+        await settle();
+        assert.equal(page.status(), 'error');
+        page.component.onFieldLeft();
+        assert.equal(page.requests[1].sent[DROPDOWN], 'door');
+    });
+}
+
+test('cart: a new panel with the values of the store sends nothing', () => {
     const page = cart();
 
-    assert.equal(page.listening('pagehide'), 1);
-    page.type('Ring twice.');
-    assert.equal(page.clock.pending(), 1);
-    page.component.destroy();
-    assert.equal(page.requests.length, 1);
-    assert.equal(page.clock.pending(), 0);
-    assert.equal(page.listening('pagehide'), 0);
-    page.requests[0].answer({ success: true });
-    await settle();
-    assert.equal(page.clock.pending(), 0, 'the answer starts no timer');
-});
-
-test('cart: destroy() stops the timer of a message', async () => {
-    const page = cart();
-
-    page.choose('door');
-    page.requests[0].answer({ success: true });
-    await settle();
-    assert.equal(page.clock.pending(), 1);
-    page.component.destroy();
-    assert.equal(page.clock.pending(), 0);
-    assert.equal(page.requests.length, 1);
+    page.replace({ [DROPDOWN]: ['door'], [TEXT]: ['Ring twice.', 120] }, { runsScripts: false });
+    assert.equal(page.requests.length, 0);
+    assert.equal(page.field(TEXT).value, 'Ring twice.');
 });
 
 const checkout = (fields, dataset) => open('checkout', fields, { dataset });

@@ -42,17 +42,20 @@ test('1 the shopper picks an option, types a comment and finds both again @M2MAP
         await expect(message).toBeHidden();
     }
 
+    const height = async () => (await fields.panel.boundingBox())?.height;
+    const before = await height();
     const letGo = await holdSaves(page);
     await fields.option.selectOption({ label: DOOR.label });
     await expect(fields.saving).toBeVisible();
     await expect(fields.saved).toBeHidden();
-    await picture(testInfo, 'saving', fields.panel);
+    await picture(testInfo, 'saving', fields.panel, fields.saving);
+    expect(await height(), 'a message does not move the cart').toBe(before);
     letGo();
     await expect(fields.saved).toBeVisible();
     await expect(fields.saving).toBeHidden();
 
     await typeAndSee(fields, TEXT);
-    await picture(testInfo, 'saved', fields.panel);
+    await picture(testInfo, 'saved', fields.panel, fields.saved);
 
     await page.reload();
     const again = await fieldsAreReady(page, testInfo.project.name);
@@ -91,7 +94,7 @@ test('3 a save the store refuses says so, and the next one works @M2MAP-887', as
     await expect(fields.failed).toBeVisible();
     await expect(fields.saving).toBeHidden();
     await expect(fields.saved).toBeHidden();
-    await picture(testInfo, 'refused', fields.panel);
+    await picture(testInfo, 'refused', fields.panel, fields.failed);
 
     await typeAndSee(fields, TEXT);
     await expect(fields.failed).toBeHidden();
@@ -108,16 +111,24 @@ test('4 an error page instead of an answer says so too @M2MAP-887', async ({ pag
     await fields.text.fill('Ring once.');
     await expect(fields.failed).toBeVisible();
     await expect(fields.saving).toBeHidden();
-    await picture(testInfo, 'server-error', fields.panel);
+    await picture(testInfo, 'server-error', fields.panel, fields.failed);
     await expectClean(page, problems, [/^answer: 500 .*saveComment/, /^console: .*status of 500/]);
 });
 
 test('5 a shopper who leaves right after typing finds the comment again @M2MAP-887', async ({ page }, testInfo) => {
     const problems = await watch(page);
     const fields = await cartOf(page, testInfo);
+    const asked = [];
+    page.on('request', (request) => asked.push(request.url()));
     await fields.text.fill(TEXT);
     await page.goto(CACHED_PAGE);
+    const save = asked.findIndex((url) => SAVE.test(url));
+    const next = asked.indexOf(new URL(CACHED_PAGE, page.url()).href);
+    expect(save, 'the comment was sent').toBeGreaterThanOrEqual(0);
+    expect(save, 'before the browser asked for the next page').toBeLessThan(next);
 
+    // The browser sends the two in this order. Which one the store finishes first is not certain, because they come on
+    // two connections, so the first cart page can still be without the comment.
     await expect(async () => {
         const again = await openFields(page, testInfo.project.name, CART);
         await expect(again.text).toHaveValue(TEXT, { timeout: 1_000 });
@@ -161,7 +172,7 @@ test('7 a store with only the dropdown shows the messages too @M2MAP-887', async
         await expect(fields.saving).toBeVisible();
         letGo();
         await expect(fields.saved).toBeVisible();
-        await picture(testInfo, 'only-the-dropdown', fields.panel);
+        await picture(testInfo, 'only-the-dropdown', fields.panel, fields.saved);
 
         await page.reload();
         const again = await fieldsAreReady(page, testInfo.project.name, 'option');
@@ -170,4 +181,99 @@ test('7 a store with only the dropdown shows the messages too @M2MAP-887', async
     } finally {
         configure();
     }
+});
+
+test('8 a save that failed is sent again when the shopper leaves the field @M2MAP-887', async ({ page }, testInfo) => {
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    const refusal = { success: false, message: 'Not <b>now</b>.' };
+    await page.route(SAVE, (route) => route.fulfill({ json: refusal }), { times: 1 });
+    await fields.text.fill(TEXT);
+    // The store's own message, as text.
+    const message = fields.panel.getByText(refusal.message, { exact: true });
+    await expect(message).toBeVisible();
+    await expect(fields.failed).toHaveCount(0);
+    await page.waitForTimeout(5_000);
+    await picture(testInfo, 'message-stays', fields.panel, message);
+
+    await fields.text.blur();
+    await expect(fields.saved).toBeVisible();
+    await expect(message).toBeHidden();
+    await page.reload();
+    await expectValues(await fieldsAreReady(page, testInfo.project.name), { ...EMPTY, text: TEXT });
+    await expectClean(page, problems);
+});
+
+test('9 a text typed while the cart updates itself is kept @M2MAP-887', async ({ page }, testInfo) => {
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    await typeAndSee(fields, 'Ring once.');
+
+    // The store has made the new cart, and the browser gets it only after the shopper has typed something else.
+    let letGo = () => {};
+    const typed = new Promise((resolve) => (letGo = () => resolve(undefined)));
+    let isMade = false;
+    await page.route(/\/checkout\/cart\/updatePost/, async (route) => {
+        const response = await route.fetch();
+        isMade = true;
+        await typed;
+        await route.fulfill({ response });
+    });
+    await fields.panel.evaluate((element) => element.setAttribute('data-before-update', ''));
+    await page.locator('input[data-role="cart-item-qty"]').fill('2');
+    await page.getByRole('button', { name: 'Update Shopping Cart' }).click();
+    await expect.poll(() => isMade).toBe(true);
+    await typeAndSee(fields, TEXT);
+    letGo();
+    await expect(page.locator('[data-before-update]')).toHaveCount(0);
+
+    const updated = await fieldsAreReady(page, testInfo.project.name);
+    await expect(updated.text).toHaveValue(TEXT);
+    await expect(updated.counter).toHaveText(`${120 - TEXT.length} characters remaining`);
+    await expect(updated.saving).toBeHidden();
+    await expect(updated.saved).toBeHidden();
+    await updated.option.selectOption({ label: DOOR.label });
+    await expect(updated.saved).toBeVisible();
+    await picture(testInfo, 'typed-during-update', updated.panel, updated.saved);
+    await page.reload();
+    await expectValues(await fieldsAreReady(page, testInfo.project.name), { ...DOOR, text: TEXT });
+    await expectClean(page, problems);
+});
+
+test('10 a comment with line breaks comes back whole at the limit @M2MAP-887', async ({ page }, testInfo) => {
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    const lines = 'Ring twice.\nThen wait.\n\n';
+    const text = lines + 'x'.repeat(119 - lines.length) + '.';
+    await fields.text.fill(text);
+    await expect(fields.counter).toHaveText('0 characters remaining');
+    await expect(fields.saved).toBeVisible();
+
+    await page.reload();
+    const again = await fieldsAreReady(page, testInfo.project.name);
+    await expectValues(again, { ...EMPTY, text });
+    await expect(again.counter).toHaveText('0 characters remaining');
+    await picture(testInfo, 'line-breaks', again.panel);
+    await expectClean(page, problems);
+});
+
+test('11 a shopper who clicks a link right after typing finds the comment again @M2MAP-887', async ({
+    page
+}, testInfo) => {
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    await fields.text.fill(TEXT);
+    // The link to the contact page in Hyvä's footer.
+    await page.locator(`a[href$="${CACHED_PAGE}"]`).first().click();
+    await page.waitForURL((url) => url.pathname === CACHED_PAGE);
+
+    // As in test 5, the first cart page can still be without it.
+    await expect(async () => {
+        const again = await openFields(page, testInfo.project.name, CART);
+        await expect(again.text).toHaveValue(TEXT, { timeout: 1_000 });
+    }).toPass({ timeout: 90_000 });
+    const again = await fieldsAreReady(page, testInfo.project.name);
+    await expectValues(again, { ...EMPTY, text: TEXT });
+    await picture(testInfo, 'after-a-link', again.panel);
+    await expectClean(page, problems);
 });

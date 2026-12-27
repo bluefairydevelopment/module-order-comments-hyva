@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 
 /** The tests of the walkthrough in each Hyvä theme, and in Luma. A new test is counted here too. */
-const HYVA_TESTS = 10;
+const HYVA_TESTS = 14;
 const LUMA_TESTS = 1;
 /** What lib/shopper.js calls the pictures it attaches: this, and the step. */
 const PICTURE = 'step ';

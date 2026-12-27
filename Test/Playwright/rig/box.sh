@@ -238,14 +238,14 @@ rm -rf "$RUN/test-results"
 caught() {
     local permissive reason strict
     case $BREAK in
-        old-templates) permissive='passed=1 failed=9' reason='the comment fields are on the page' ;;
-        unregistered) permissive='passed=10 failed=0' reason='the script of the comment fields has started' ;;
+        old-templates) permissive='passed=1 failed=13' reason='the comment fields are on the page' ;;
+        unregistered) permissive='passed=14 failed=0' reason='the script of the comment fields has started' ;;
     esac
     strict=$(grep '^not_passed=hyva-strict: ' "$WORK/totals")
     [ "$SUITE" = 1 ] && [ "$RECORD" = 0 ] &&
-        grep -qx 'hyva-strict: passed=1 failed=9 skipped=0 of total=10' "$WORK/totals" &&
-        grep -qx "hyva-permissive: $permissive skipped=0 of total=10" "$WORK/totals" &&
-        [ "$(grep -c "$reason" <<< "$strict")" = 9 ] && ! grep -q '^not_passed=[a-z-]*: watching ' "$WORK/totals"
+        grep -qx 'hyva-strict: passed=1 failed=13 skipped=0 of total=14' "$WORK/totals" &&
+        grep -qx "hyva-permissive: $permissive skipped=0 of total=14" "$WORK/totals" &&
+        [ "$(grep -c "$reason" <<< "$strict")" = 13 ] && ! grep -q '^not_passed=[a-z-]*: watching ' "$WORK/totals"
 }
 if [ "$BREAK" = - ]; then
     STATUS=$SUITE
