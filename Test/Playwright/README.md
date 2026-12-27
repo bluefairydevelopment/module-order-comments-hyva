@@ -18,6 +18,7 @@ Magento's permissive one. Each of the two with the full page and block caches of
 9. A text typed while the cart updates itself stays on the page and in the store.
 10. A comment with line breaks comes back whole at the limit.
 11. A shopper who clicks a link right after typing finds the comment again.
+12. With the cart open in two tabs, the newer comment of one is not written over when the cart of the other loads again.
 
 **The checkout fields**, `specs/checkout.spec.js`, on a page of their own (see below):
 
@@ -29,7 +30,7 @@ Each of these ends with: no error in the browser's console, no refused script, n
 
 **Luma**, `specs/luma.spec.js`: a Luma cart has the fields of the base module and not these.
 
-That is 14 tests in each of the four Hyvä themes and 1 in Luma: 57.
+That is 15 tests in each of the four Hyvä themes and 1 in Luma: 61.
 
 ## The checkout fields are not tested inside Hyvä Checkout
 
@@ -57,7 +58,7 @@ would get, runs the tests, copies the record back and drops the store. The recor
 `summary.txt`, `report/` (Playwright's report and `results.json`), `screenshots/` (`<spec>-<step>-<theme>.png`) and
 `log.txt`.
 
-The exit status is 0 only when all 57 tests ran, passed and have a picture, and the store is gone again. A new test
+The exit status is 0 only when all 61 tests ran, passed and have a picture, and the store is gone again. A new test
 changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
 the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
 Look at the pictures. A test sees that a text is there, not that it is readable. The store has the stylesheet Hyvä

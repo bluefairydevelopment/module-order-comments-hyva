@@ -101,18 +101,24 @@ $saveError = (string) __('Could not save. Please try again.');
     'use strict';
 
     const TYPING_PAUSE = 800;
+    // With the arrow keys a shopper goes through every option on the way to the right one.
+    const OPTION_PAUSE = 300;
+    const ANSWER_LIMIT = 20000;
     const SAVED_SHOWN_FOR = 2000;
-    // What a browser still sends for a page that has gone. It refuses a larger body with keepalive.
+    // What a browser still sends for a page that has gone. It refuses a larger body with keepalive. Two requests under
+    // way share this allowance: when a shopper leaves during a save and both together are larger, the second is lost.
     const KEEPALIVE_LIMIT = 64 * 1024;
 
     /*
      * This belongs to the page and not to one panel: Hyvä puts a new panel on the page whenever the cart changes, and
-     * its HTML can be older than what the shopper has typed since.
+     * its HTML can be older than what the shopper has typed since. By field name: the value now, and every value this
+     * page has had from the store or sent to it.
      */
     const values = {};
+    const known = {};
     const unsaved = new Set();
     let request = null;
-    let typingTimer = null;
+    let pauseTimer = null;
     let savedTimer = null;
     let status = '';
     let message = '';
@@ -124,31 +130,65 @@ $saveError = (string) __('Could not save. Please try again.');
         unsaved.add(field.name);
     }
 
+    function remember(name, value) {
+        known[name] = (known[name] || new Set()).add(value);
+    }
+
+    /*
+     * What a new panel shows. A value that is not saved yet stays, and is on its way already. A saved one stays when
+     * the HTML has a value this page knows, because then the HTML is from before the save. Any other value is newer,
+     * for example from another tab, and wins. Nothing is sent for it.
+     */
+    function fill(field) {
+        const { name, value: rendered } = field;
+
+        if (unsaved.has(name) || (known[name] && known[name].has(rendered))) {
+            field.value = values[name];
+            if (field.value !== values[name]) {
+                // The store no longer has this option.
+                field.value = rendered;
+            }
+        }
+        if (!unsaved.has(name)) {
+            values[name] = field.value;
+        }
+        remember(name, rendered);
+    }
+
     function hasNews() {
         return [...unsaved].some((name) => !request || request.values[name] !== values[name]);
     }
 
     /*
      * One request at a time, so that an older value never arrives after a newer one: the answer sends what has changed
-     * since. A page that is being left cannot wait for it. Then two requests can be under way, and the store takes them
-     * in the order they arrive, because Magento lets the requests of one session wait for each other. Without session
-     * locking that order is not certain.
+     * since. A page that is being left cannot wait for it, and a request without an answer is given up. Then the store
+     * can have two at once, and takes them in the order they arrive, because Magento lets the requests of one session
+     * wait for each other. Without session locking that order is not certain.
      */
     function save(isLeaving) {
-        clearTimeout(typingTimer);
-        typingTimer = null;
+        clearTimeout(pauseTimer);
+        pauseTimer = null;
         if (hasNews() && (isLeaving || !request)) {
-            send();
+            send(isLeaving);
         }
     }
 
+    function saveAfter(pause) {
+        clearTimeout(pauseTimer);
+        pauseTimer = setTimeout(() => save(false), pause);
+    }
+
     // Only fields the shopper changed are sent. The store leaves a field that is not sent as it is.
-    function send() {
+    function send(isLeaving) {
         const sent = { values: {} };
+        const controller = new AbortController();
+        // Without an answer in this time the save has failed, and no longer keeps the next one waiting.
+        const limitTimer = isLeaving ? null : setTimeout(() => controller.abort(), ANSWER_LIMIT);
         const body = new URLSearchParams({ form_key: hyva.getFormKey() });
 
         unsaved.forEach((name) => {
             sent.values[name] = values[name];
+            remember(name, values[name]);
             body.append(name, values[name]);
         });
         request = sent;
@@ -157,11 +197,15 @@ $saveError = (string) __('Could not save. Please try again.');
         fetch(root.dataset.saveUrl, {
             method: 'POST',
             body: body,
+            signal: controller.signal,
             keepalive: body.toString().length <= KEEPALIVE_LIMIT
         })
             .then((response) => (response.ok ? response.json() : null))
             .catch(() => null)
-            .then((answer) => onAnswer(sent, answer || {}));
+            .then((answer) => {
+                clearTimeout(limitTimer);
+                onAnswer(sent, answer || {});
+            });
     }
 
     function onAnswer(answered, answer) {
@@ -180,8 +224,8 @@ $saveError = (string) __('Could not save. Please try again.');
         if (!isOutdated) {
             // The store's own message says what is wrong, also when trying again does not help.
             show(answer.success ? 'saved' : 'error', answer.message);
-        } else if (typingTimer === null) {
-            send();
+        } else if (pauseTimer === null) {
+            send(false);
         }
     }
 
@@ -213,28 +257,22 @@ $saveError = (string) __('Could not save. Please try again.');
             init() {
                 panel = this;
                 root = this.$root;
-                root.querySelectorAll('select, textarea').forEach((field) => {
-                    if (field.name in values && field.value !== values[field.name]) {
-                        field.value = values[field.name];
-                        enter(field);
-                    }
-                });
+                root.querySelectorAll('select, textarea').forEach(fill);
                 this.countChars();
                 updatePanel();
-                save(false);
             },
+            // Alpine calls this for the old panel before init() of the new one.
             destroy() {
                 save(false);
             },
             onOptionChange() {
                 enter(this.$event.target);
-                save(false);
+                saveAfter(OPTION_PAUSE);
             },
             onTextInput() {
                 enter(this.$event.target);
                 this.countChars();
-                clearTimeout(typingTimer);
-                typingTimer = setTimeout(() => save(false), TYPING_PAUSE);
+                saveAfter(TYPING_PAUSE);
             },
             // Without a change since the last save this does nothing. After a failed save it tries again.
             onFieldLeft() {

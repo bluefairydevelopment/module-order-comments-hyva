@@ -130,6 +130,32 @@ async function typeAndSee(fields, text) {
     await expect(fields.saved).toBeVisible();
 }
 
+/**
+ * "Saved" goes away after two seconds. From now on it stays on this page, so that a picture of it does not depend on
+ * how fast the machine is: the timer is counted and not started.
+ */
+async function keepSaved(page) {
+    await page.evaluate(() => {
+        const start = window.setTimeout;
+        window['keptTimers'] = 0;
+        window['setTimeout'] = (run, delay, ...rest) => {
+            if (delay === 2000) {
+                window['keptTimers']++;
+                return 0;
+            }
+            return start(run, delay, ...rest);
+        };
+    });
+}
+
+/** The picture of "Saved", after keepSaved(). */
+async function pictureOfSaved(testInfo, step, fields) {
+    await expect(fields.saved).toBeVisible();
+    const kept = await fields.panel.evaluate(() => window['keptTimers']);
+    expect(kept, 'the timer of "Saved" was kept').toBeGreaterThan(0);
+    await picture(testInfo, step, fields.panel, fields.saved);
+}
+
 /** Keep every save on its way until the returned function is called. The store then answers it. */
 async function holdSaves(page) {
     let letGo = () => {};
@@ -175,5 +201,7 @@ module.exports = {
     expectValues,
     typeAndSee,
     holdSaves,
+    keepSaved,
+    pictureOfSaved,
     picture
 };

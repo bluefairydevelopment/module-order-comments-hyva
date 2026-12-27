@@ -12,6 +12,8 @@ const {
     expectValues,
     typeAndSee,
     holdSaves,
+    keepSaved,
+    pictureOfSaved,
     picture
 } = require('../lib/shopper');
 
@@ -54,8 +56,9 @@ test('1 the shopper picks an option, types a comment and finds both again @M2MAP
     await expect(fields.saved).toBeVisible();
     await expect(fields.saving).toBeHidden();
 
+    await keepSaved(page);
     await typeAndSee(fields, TEXT);
-    await picture(testInfo, 'saved', fields.panel, fields.saved);
+    await pictureOfSaved(testInfo, 'saved', fields);
 
     await page.reload();
     const again = await fieldsAreReady(page, testInfo.project.name);
@@ -167,12 +170,12 @@ test('7 a store with only the dropdown shows the messages too @M2MAP-887', async
         const fields = await cartOf(page, testInfo, 'option');
         await expect(fields.text).toHaveCount(0);
 
+        await keepSaved(page);
         const letGo = await holdSaves(page);
         await fields.option.selectOption({ label: DOOR.label });
         await expect(fields.saving).toBeVisible();
         letGo();
-        await expect(fields.saved).toBeVisible();
-        await picture(testInfo, 'only-the-dropdown', fields.panel, fields.saved);
+        await pictureOfSaved(testInfo, 'only-the-dropdown', fields);
 
         await page.reload();
         const again = await fieldsAreReady(page, testInfo.project.name, 'option');
@@ -232,9 +235,9 @@ test('9 a text typed while the cart updates itself is kept @M2MAP-887', async ({
     await expect(updated.counter).toHaveText(`${120 - TEXT.length} characters remaining`);
     await expect(updated.saving).toBeHidden();
     await expect(updated.saved).toBeHidden();
+    await keepSaved(page);
     await updated.option.selectOption({ label: DOOR.label });
-    await expect(updated.saved).toBeVisible();
-    await picture(testInfo, 'typed-during-update', updated.panel, updated.saved);
+    await pictureOfSaved(testInfo, 'typed-during-update', updated);
     await page.reload();
     await expectValues(await fieldsAreReady(page, testInfo.project.name), { ...DOOR, text: TEXT });
     await expectClean(page, problems);
@@ -276,4 +279,44 @@ test('11 a shopper who clicks a link right after typing finds the comment again 
     await expectValues(again, { ...EMPTY, text: TEXT });
     await picture(testInfo, 'after-a-link', again.panel);
     await expectClean(page, problems);
+});
+
+test('12 a newer comment from another tab is not written over @M2MAP-887', async ({ page, context }, testInfo) => {
+    const theme = testInfo.project.name;
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    await typeAndSee(fields, 'Ring once.');
+
+    const other = await context.newPage();
+    const problemsOfOther = await watch(other);
+    const newer = await openFields(other, theme, CART);
+    await expect(newer.text).toHaveValue('Ring once.');
+    await typeAndSee(newer, TEXT);
+
+    // A new quantity in the other tab makes Hyvä load the cart of this one again.
+    const sent = [];
+    page.on('request', (request) => SAVE.test(request.url()) && sent.push(request.postData()));
+    for (const panel of [fields.panel, newer.panel]) {
+        await panel.evaluate((element) => element.setAttribute('data-before-update', ''));
+    }
+    await other.locator('input[data-role="cart-item-qty"]').fill('2');
+    await other.getByRole('button', { name: 'Update Shopping Cart' }).click();
+    for (const tab of [other, page]) {
+        await expect(tab.locator('[data-before-update]')).toHaveCount(0);
+        await expect(tab.locator('input[data-role="cart-item-qty"]')).toHaveValue('2');
+        await expect((await fieldsAreReady(tab, theme)).text).toHaveValue(TEXT);
+    }
+    // Leaving the field sends whatever this page holds as not saved.
+    await fields.text.focus();
+    await fields.text.blur();
+    await page.waitForTimeout(2_000);
+    expect(sent, 'saves of the page with the older comment').toEqual([]);
+    await picture(testInfo, 'other-tab', fields.panel);
+
+    for (const tab of [page, other]) {
+        await tab.reload();
+        await expectValues(await fieldsAreReady(tab, theme), { ...EMPTY, text: TEXT });
+    }
+    await expectClean(page, problems);
+    await expectClean(other, problemsOfOther);
 });

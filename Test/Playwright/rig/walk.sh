@@ -37,6 +37,27 @@ RUN=$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:7}
 DIR=uat-order-comments-hyva/$RUN
 TARGET=$E2E_RUNS/$RUN
 
+# Interrupted: the run on the rig is told to stop, has the time to remove its store, and then its folder goes too.
+interrupted() {
+    trap '' INT TERM HUP
+    if [ "${UAT_KEEP:-0}" = 1 ]; then
+        echo "interrupted; ~/$DIR stays on the rig" >&2
+        exit 130
+    fi
+    echo 'interrupted; stopping the run on the rig and removing its folder, which can take some minutes' >&2
+    # The brackets keep these two patterns from finding the command they are in.
+    rig "pkill -TERM -f '[h]ost-rig-walk.sh order-comments-hyva .*$RUN'
+        for n in \$(seq 120); do
+            pgrep -f '[b]ox.sh $RUN' > /dev/null || { ended=1; break; }
+            sleep 2
+        done
+        # The record names a store that could not be removed.
+        [ \"\${ended:-}\" ] && ! grep -qs 'NOT REMOVED' $DIR/run/summary.txt && rm -rf $DIR" < /dev/null ||
+        echo "~/$DIR is still on the rig; see run/summary.txt in it" >&2
+    exit 130
+}
+trap interrupted INT TERM HUP
+
 echo "run $RUN"
 # The rig gets the commit from GitHub. It refuses a checkout with changes, and a commit that has not been pushed.
 "$RIG_HOME/bin/rig" --host fetch "$PWD" "$DIR/repo" || exit 2
