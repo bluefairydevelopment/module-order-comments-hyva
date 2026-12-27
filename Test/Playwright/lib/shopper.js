@@ -1,0 +1,178 @@
+// @ts-check
+const { expect } = require('@playwright/test');
+const { info, isStrict } = require('./store');
+
+/* What a shopper does with the order comments and what they see, and what the browser says about the page meanwhile. */
+
+const CART = '/checkout/cart/';
+/** The page rig/stand-in makes. It has the checkout fields and is not a checkout. */
+const STAND_IN = '/ocstandin/';
+const SAVE = /\/bluefairy_ordercomments\/cart\/saveComment/;
+const FORM_KEY = 'walkthrough00000';
+
+/** From now on, everything that is wrong on a page of this tab: errors, refused scripts, answers that are errors. */
+async function watch(page) {
+    const problems = [];
+    await page.exposeFunction('walkthroughViolation', (text) => problems.push(`policy violation: ${text}`));
+    await page.addInitScript(() => {
+        document.addEventListener('securitypolicyviolation', (event) => {
+            const report = /** @type {any} */ (window).walkthroughViolation;
+            report(`${event.violatedDirective} ${event.blockedURI} ${event.disposition} ${event.sourceFile || ''}`);
+        });
+    });
+    page.on('console', (message) => {
+        // Alpine's CSP build says "unable to interpret" as a warning.
+        if (message.type() === 'error' || (message.type() === 'warning' && /alpine/i.test(message.text()))) {
+            problems.push(`console: ${message.text()}`);
+        }
+    });
+    page.on('pageerror', (error) => problems.push(`page error: ${error}`));
+    page.on('response', (response) => {
+        if (response.status() >= 400 && response.url().startsWith(info.base)) {
+            problems.push(`answer: ${response.status()} ${response.url()}`);
+        }
+    });
+    return problems;
+}
+
+/** Nothing was wrong, except what the step itself caused. Each of these has to be there. */
+async function expectClean(page, problems, caused = []) {
+    // Alpine throws an error of a component from a timer.
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+    const unexplained = problems.filter((problem) => !caused.some((pattern) => pattern.test(problem)));
+    expect(unexplained, 'errors and policy violations on the page').toEqual([]);
+    for (const pattern of caused) {
+        expect(problems.join('\n')).toMatch(pattern);
+    }
+}
+
+/** Put the made-up product into the cart of this browser. Magento takes the form key of the cookie. */
+async function fillCart(page) {
+    await page.context().addCookies([{ name: 'form_key', value: FORM_KEY, url: info.base }]);
+    const answer = await page.request.post(`${info.base}/checkout/cart/add/`, {
+        form: { form_key: FORM_KEY, product: info.product.id, qty: 1 },
+        maxRedirects: 0
+    });
+    expect(answer.status(), 'the product goes into the cart').toBe(302);
+}
+
+/** What a shopper sees of the comment fields on this page. */
+function fieldsOn(page) {
+    const panel = page.locator('.bluefairy-order-comment');
+    const saying = (text) => panel.getByText(text, { exact: true });
+    return {
+        panel,
+        option: panel.locator('select[name="order_comment_dropdown"]'),
+        text: panel.locator('textarea[name="order_comment_text"]'),
+        counter: panel.getByText('characters remaining'),
+        saving: saying('Saving...'),
+        saved: saying('Saved'),
+        failed: saying('Could not save. Please try again.')
+    };
+}
+
+/** Open a page with the fields on it, and wait until their script has started. */
+async function openFields(page, theme, url, field = 'text') {
+    const response = await page.goto(url);
+    expect(response?.status()).toBe(200);
+    await expectPolicy(response, theme);
+    return fieldsAreReady(page, theme, field);
+}
+async function fieldsAreReady(page, theme, field = 'text') {
+    const fields = fieldsOn(page);
+    await expect(fields[field], 'the comment fields are on the page').toBeVisible();
+    await expect(fields.panel).toHaveCount(1);
+    const hasStarted = async () => {
+        const state = await fields.panel.evaluate((element) => Object.keys(element['_x_dataStack']?.[0] || {}));
+        return state.includes('remainingChars');
+    };
+    await expect.poll(hasStarted, { message: 'the script of the comment fields has started' }).toBe(true);
+    // Hyvä takes Alpine's CSP build when the policy refuses eval.
+    await expect(page.locator('script[src*="alpine3-csp"]')).toHaveCount(isStrict(theme) ? 1 : 0);
+    // Hyvä reads the shopper's own data after the page has loaded.
+    await page.waitForLoadState('networkidle');
+    return fields;
+}
+
+/** The strict store refuses unknown inline scripts and eval. The other one enforces nothing. */
+async function expectPolicy(response, theme) {
+    const policy = (await response.headerValue('content-security-policy')) || '';
+    if (!isStrict(theme)) {
+        expect(policy).toBe('');
+        return;
+    }
+    const scripts = /script-src [^;]*/.exec(policy)?.[0] || '';
+    expect(scripts).not.toBe('');
+    expect(scripts).not.toContain("'unsafe-inline'");
+    expect(scripts).not.toContain("'unsafe-eval'");
+}
+
+/** The two values are in the fields, and they came with the page and not from the browser's memory. */
+async function expectValues(fields, { option, label, text }) {
+    await expect(fields.option).toHaveValue(option);
+    await expect(fields.option.locator('option:checked')).toHaveText(label);
+    await expect(fields.text).toHaveValue(text);
+    expect(await fields.text.evaluate((field) => field['defaultValue'])).toBe(text);
+    await expect(fields.option.locator('option[selected]')).toHaveCount(option === '' ? 0 : 1);
+}
+
+/** Write over what is there, key by key, and see the counter follow and the message come when it is saved. */
+async function typeAndSee(fields, text) {
+    await expect(fields.saved).toBeHidden();
+    // On a slow machine a pause between two keys is long enough for a save of its own: this is the one with it all.
+    const hasItAll = (response) => SAVE.test(response.url()) && response.request().postData()?.includes(text);
+    const answer = fields.text.page().waitForResponse(hasItAll);
+    await fields.text.selectText();
+    await fields.text.pressSequentially(text);
+    await expect(fields.counter).toHaveText(`${120 - text.length} characters remaining`);
+    await answer;
+    await expect(fields.saved).toBeVisible();
+}
+
+/** Keep every save on its way until the returned function is called. The store then answers it. */
+async function holdSaves(page) {
+    let letGo = () => {};
+    const gate = new Promise((resolve) => (letGo = () => resolve(undefined)));
+    await page.route(SAVE, async (route) => {
+        await gate;
+        await route.continue();
+    });
+    return letGo;
+}
+
+/**
+ * A picture of one part of the page, for the run folder. Hyvä fades from one page to the next with a view transition:
+ * until it is over, a picture shows both pages on top of each other.
+ */
+async function picture(testInfo, step, part) {
+    const page = part.page();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const fading = async () => {
+        const parts = await page.evaluate(() =>
+            document.getAnimations().map(({ effect }) => String(/** @type {any} */ (effect)?.pseudoElement))
+        );
+        return parts.filter((part) => part.startsWith('::view-transition')).length;
+    };
+    await expect.poll(fading).toBe(0);
+    await testInfo.attach(`step ${step}`, {
+        body: await part.screenshot({ animations: 'disabled' }),
+        contentType: 'image/png'
+    });
+}
+
+module.exports = {
+    CART,
+    STAND_IN,
+    SAVE,
+    watch,
+    expectClean,
+    fillCart,
+    fieldsOn,
+    openFields,
+    fieldsAreReady,
+    expectValues,
+    typeAndSee,
+    holdSaves,
+    picture
+};

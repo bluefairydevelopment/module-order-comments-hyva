@@ -12,21 +12,18 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The Alpine state must be seeded from the quote, not from a literal empty string.
+ * The fields must be rendered with what the quote holds, never empty.
  *
- * This asserts on template SOURCE, which is a weaker instrument than executing the template -
- * and it is here because the alternative was nothing. Rendering a .phtml needs a booted
- * Magento, so it belongs to the integration suite; this catches the one regression that has
- * actually happened, in the unit suite, at no cost.
+ * WHAT IT IS GUARDING. A field that always rendered empty, however much the quote held, would
+ * DELETE a comment entered on the cart page the moment the payment step opens, because an empty
+ * field means "the shopper cleared this".
  *
- * WHAT IT IS GUARDING. Both templates hardcoded `commentDropdown: ''` and `commentText: ''`,
- * so a field always rendered empty however much the quote held. Because an empty field
- * means "the shopper cleared this", an unseeded field DELETES a comment entered on the cart
- * page the moment the payment step opens.
-
+ * The templates are run here, so this reads the page as the browser gets it, before any script.
  */
 class AlpineStateSeedingTest extends TestCase
 {
+    use RendersTheTemplates;
+
     /**
      * @return array<string, array{0: string}>
      */
@@ -43,7 +40,7 @@ class AlpineStateSeedingTest extends TestCase
      * @param string $template
      */
     #[DataProvider('templateProvider')]
-    public function testTheAlpineStateIsSeededFromTheQuote(string $template): void
+    public function testTheTemplateTakesTheQuoteValuesNullSafely(string $template): void
     {
         self::assertFileExists($template, 'the template moved - this test is measuring nothing');
         $source = (string) file_get_contents($template);
@@ -57,18 +54,58 @@ class AlpineStateSeedingTest extends TestCase
         // unseeded field instead of fatalling the page.
         self::assertStringContainsString('$commentValues?->getDropdown() ?? \'\'', $source);
         self::assertStringContainsString('$commentValues?->getText() ?? \'\'', $source);
+    }
 
-        foreach (['commentDropdown' => 'currentDropdown', 'commentText' => 'currentText'] as $state => $var) {
-            self::assertMatchesRegularExpression(
-                '/' . $state . ":\\s*'<\\?=\\s*\\\$escaper->escapeJs\\(\\\$" . $var . '\)\s*\?>\'/',
-                $source,
-                sprintf(
-                    '%s must be seeded from $%s, escaped - a literal empty string here erases'
-                    . ' a comment the shopper entered on the cart page',
-                    $state,
-                    $var
-                )
-            );
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheFieldsShowWhatTheQuoteHolds(string $template): void
+    {
+        $page = $this->page($this->render($template, [], ['neighbour', "Ring twice.\nThen wait \u{1F381}"]));
+
+        self::assertSame(
+            ['neighbour'],
+            $this->selectedIn($page),
+            'the stored option is not the selected one - saving the page erases the shopper\'s choice'
+        );
+        self::assertSame(
+            "Ring twice.\nThen wait \u{1F381}",
+            $this->textIn($page),
+            'the text field does not show the stored comment - saving the page erases it'
+        );
+    }
+
+    /**
+     * What was typed comes back as it was typed, and stays text.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testAStoredCommentComesBackCharacterForCharacter(string $template): void
+    {
+        $typed = 'Write &amp; not & on the card, "please" </textarea><script>alert(1)</script>';
+        $html = $this->render($template, [], ['', $typed]);
+
+        self::assertSame($typed, $this->textIn($this->page($html)));
+        self::assertStringNotContainsString('alert(1)', $html, 'the stored comment reached the page unescaped');
+    }
+
+    /**
+     * CONTROL: with nothing stored, and with a layout that passes no comment_values, nothing is shown.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testAnEmptyQuoteRendersEmptyFields(string $template): void
+    {
+        foreach ([['', ''], null] as $stored) {
+            $page = $this->page($this->render($template, [], $stored));
+            self::assertSame([], $this->selectedIn($page));
+            self::assertSame('', $this->textIn($page));
         }
     }
 

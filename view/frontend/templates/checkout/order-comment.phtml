@@ -6,17 +6,20 @@
  * @var \Magento\Framework\View\Element\Template $block
  * @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel
  * @var \Magento\Framework\Escaper $escaper
+ * @var \Hyva\Theme\Model\ViewModelRegistry $viewModels
  */
 
 declare(strict_types=1);
+
+use Hyva\Theme\ViewModel\HyvaCsp;
 
 /** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel */
 $viewModel = $block->getData('view_model');
 
 /*
- * What the quote already holds. The Alpine state below seeds from this rather than from '',
- * because an empty field means "the shopper cleared it" to the server - so a
- * field that renders empty while a value is stored deletes that value.
+ * What the quote already holds. The fields below are rendered with it, because an empty field
+ * means "the shopper cleared it" to the server - so a field that renders empty while a value is
+ * stored deletes that value.
  */
 /**
  * NULL-SAFE ON PURPOSE. This template takes TWO layout arguments, and a
@@ -35,11 +38,11 @@ if (!$viewModel->isEnabled()) {
     return;
 }
 
-$dropdownEnabled  = $viewModel->isDropdownEnabled();
 $dropdownRequired = $viewModel->isDropdownRequired();
 $dropdownLabel    = $viewModel->getDropdownLabel();
 $dropdownPlaceholder = $viewModel->getDropdownPlaceholder();
 $dropdownValues   = $viewModel->getDropdownValues();
+$dropdownEnabled  = $viewModel->isDropdownEnabled() && $dropdownValues !== [];
 $textEnabled      = $viewModel->isTextEnabled();
 $textRequired     = $viewModel->isTextRequired();
 $textLabel        = $viewModel->getTextLabel();
@@ -48,88 +51,125 @@ $charLimit        = $viewModel->getCharLimit();
 if (!$dropdownEnabled && !$textEnabled) {
     return;
 }
+
+/** @var HyvaCsp $hyvaCsp */
+$hyvaCsp = $viewModels->require(HyvaCsp::class);
+
+$charsLeft = max(0, $charLimit - mb_strlen($currentText));
 ?>
 <script>
-function blueFairyOrderComment() {
-    return {
-        commentDropdown: '<?= $escaper->escapeJs($currentDropdown) ?>',
-        commentText: '<?= $escaper->escapeJs($currentText) ?>',
-        dropdownEnabled: <?= /* @noEscape */ ($dropdownEnabled && count($dropdownValues) > 0) ? 'true' : 'false' ?>,
-        dropdownRequired: <?= /* @noEscape */ $dropdownRequired ? 'true' : 'false' ?>,
-        dropdownLabel: '<?= $escaper->escapeJs($dropdownLabel) ?>',
-        dropdownPlaceholder: '<?= $escaper->escapeJs($dropdownPlaceholder) ?>',
-        dropdownValues: <?= /* @noEscape */ json_encode(array_map(
-            static fn (array $row): array => [
-                'value' => $row['value'] ?? '',
-                'label' => $row['label'] ?? '',
-            ],
-            $dropdownValues
-        ), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
-        textEnabled: <?= /* @noEscape */ $textEnabled ? 'true' : 'false' ?>,
-        textRequired: <?= /* @noEscape */ $textRequired ? 'true' : 'false' ?>,
-        textLabel: '<?= $escaper->escapeJs($textLabel) ?>',
-        charLimit: <?= /* @noEscape */ $charLimit ?>,
-        get remainingChars() {
-            if (this.charLimit <= 0) return null;
-            return this.charLimit - this.commentText.length;
-        },
-        init() {
-            const handler = (event) => {
-                if (!event.detail || !event.detail.paymentMethod) return;
-                if (!event.detail.paymentMethod.extension_attributes) {
-                    event.detail.paymentMethod.extension_attributes = {};
-                }
-                event.detail.paymentMethod.extension_attributes.order_comment_dropdown = this.commentDropdown;
-                event.detail.paymentMethod.extension_attributes.order_comment_text = this.commentText;
-            };
-            window.addEventListener('checkout:payment:before-submit', handler);
-            this.$cleanup(() => window.removeEventListener('checkout:payment:before-submit', handler));
-        }
-    };
-}
-</script>
+(function () {
+    'use strict';
 
-<div x-data="blueFairyOrderComment()"
+    function blueFairyOrderComment() {
+        let addToPayment = null;
+
+        return {
+            remainingChars: 0,
+            init() {
+                const root = this.$root;
+                // A field that is switched off is not on the page. The payment then carries what the cart holds.
+                const valueOf = (name, stored) => {
+                    const field = root.querySelector('[name="' + name + '"]');
+
+                    return field ? field.value : stored || '';
+                };
+
+                addToPayment = (event) => {
+                    if (!event.detail || !event.detail.paymentMethod) {
+                        return;
+                    }
+                    const payment = event.detail.paymentMethod;
+
+                    if (!payment.extension_attributes) {
+                        payment.extension_attributes = {};
+                    }
+                    payment.extension_attributes.order_comment_dropdown = valueOf(
+                        'order_comment_dropdown',
+                        root.dataset.storedDropdown
+                    );
+                    payment.extension_attributes.order_comment_text = valueOf(
+                        'order_comment_text',
+                        root.dataset.storedText
+                    );
+                };
+                window.addEventListener('checkout:payment:before-submit', addToPayment);
+                this.countChars();
+            },
+            destroy() {
+                window.removeEventListener('checkout:payment:before-submit', addToPayment);
+            },
+            countChars() {
+                const text = this.$root.querySelector('[name="order_comment_text"]');
+
+                if (text && text.maxLength > 0) {
+                    this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                }
+            }
+        };
+    }
+
+    const register = () => Alpine.data('blueFairyOrderComment', blueFairyOrderComment);
+
+    // Alpine is already there when this block is added to a page that has been open for a while.
+    if (window.Alpine) {
+        register();
+    } else {
+        window.addEventListener('alpine:init', register, { once: true });
+    }
+})();
+</script>
+<?php $hyvaCsp->registerInlineScript() ?>
+
+<div x-data="blueFairyOrderComment"
+     data-stored-dropdown="<?= $escaper->escapeHtmlAttr($currentDropdown) ?>"
+     data-stored-text="<?= $escaper->escapeHtmlAttr($currentText) ?>"
      class="bluefairy-order-comment">
 
-    <template x-if="dropdownEnabled && dropdownValues.length > 0">
+    <?php if ($dropdownEnabled): ?>
         <div class="field order-comment-dropdown">
             <label class="label" for="order_comment_dropdown">
-                <span x-text="dropdownLabel"></span>
+                <span><?= $escaper->escapeHtml($dropdownLabel) ?></span>
             </label>
             <div class="control">
                 <select id="order_comment_dropdown"
                         name="order_comment_dropdown"
                         class="form-select"
-                        x-model="commentDropdown"
-                        :required="dropdownRequired">
-                    <option value="" x-text="dropdownPlaceholder"></option>
-                    <template x-for="option in dropdownValues" :key="option.value">
-                        <option :value="option.value" x-text="option.label"></option>
-                    </template>
+                        <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
+                    <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
+                    <?php foreach ($dropdownValues as $option): ?>
+                        <?php $value = (string) ($option['value'] ?? ''); ?>
+                        <option value="<?= $escaper->escapeHtmlAttr($value) ?>"
+                            <?= /* @noEscape */ $value !== '' && $value === $currentDropdown ? 'selected' : '' ?>
+                        ><?= $escaper->escapeHtml((string) ($option['label'] ?? '')) ?></option>
+                    <?php endforeach; ?>
                 </select>
             </div>
         </div>
-    </template>
+    <?php endif; ?>
 
-    <template x-if="textEnabled">
+    <?php if ($textEnabled): ?>
         <div class="field order-comment-text">
             <label class="label" for="order_comment_text">
-                <span x-text="textLabel"></span>
+                <span><?= $escaper->escapeHtml($textLabel) ?></span>
             </label>
             <div class="control">
+                <?php /* escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&". */ ?>
                 <textarea id="order_comment_text"
                           name="order_comment_text"
                           class="form-textarea"
-                          x-model="commentText"
-                          :required="textRequired"
-                          :maxlength="charLimit > 0 ? charLimit : null"
-                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"></textarea>
-                <template x-if="charLimit > 0">
-                    <span class="order-comment-counter"
-                          x-text="remainingChars + ' <?= $escaper->escapeHtml(__('characters remaining')) ?>'"></span>
-                </template>
+                          @input="countChars"
+                          <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
+                          <?php if ($charLimit > 0): ?>maxlength="<?= (int) $charLimit ?>"<?php endif; ?>
+                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"
+                ><?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
+                <?php if ($charLimit > 0): ?>
+                    <span class="order-comment-counter">
+                        <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
+                        <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                    </span>
+                <?php endif; ?>
             </div>
         </div>
-    </template>
+    <?php endif; ?>
 </div>

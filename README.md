@@ -10,7 +10,7 @@ This package is free and open source under the MIT licence. **The Order Comments
 
 - `bluefairy/module-order-comments` **1.2.1 or later** (`^1.2.1` in `composer.json`), the paid base module, installed and licensed.
 - Hyvä Theme: `hyva-themes/magento2-theme-module` `^1.5`.
-- Hyvä Checkout (`hyva-themes/magento2-hyva-checkout`) for the checkout fields. The checkout layout adds the fields to the block `hyva.checkout.payment.method.list`, which only Hyvä Checkout provides; without it Magento ignores the reference and no fields appear at checkout. The cart page needs only the Hyvä theme module.
+- Hyvä Checkout (`hyva-themes/magento2-hyva-checkout`) for the checkout fields. The checkout layout adds the fields to the block `hyva.checkout.payment.method.list`, which only Hyvä Checkout provides; without it Magento ignores the reference and no fields appear at checkout. The cart page needs only the Hyvä theme module. **The checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them.**
 - Magento 2.4.8 or 2.4.9 (`magento/framework` `~103.0.8`).
 - PHP `~8.3.0 || ~8.4.0 || ~8.5.0`, within the PHP versions your Magento release supports.
 
@@ -34,9 +34,10 @@ Then rebuild the Hyvä theme's CSS (`npm run build` in the theme's `web/tailwind
 
 ## What It Does
 
-- **Cart page:** adds the comment panel (`bluefairy.ordercomments.cart`) to the `checkout.cart.form.before` container, when Order Comments is enabled and **Show on Cart Page** is on. The comment is saved to the cart through the base module's `bluefairy_ordercomments/cart/saveComment` endpoint.
-- **Checkout (Hyvä Checkout):** adds the comment fields (`bluefairy.ordercomments.hyva.checkout`) to the payment step, inside `hyva.checkout.payment.method.list`.
+- **Cart page:** adds the comment panel (`bluefairy.ordercomments.cart`) to the `checkout.cart.form.before` container, when Order Comments is enabled and **Show on Cart Page** is on. The comment is saved to the cart through the base module's `bluefairy_ordercomments/cart/saveComment` endpoint: an option when it is picked, the text when the shopper stops typing or leaves the field or the page. "Saving...", "Saved" or "Could not save. Please try again." tells the shopper what happened, whichever of the two fields is on.
+- **Checkout (Hyvä Checkout):** adds the comment fields (`bluefairy.ordercomments.hyva.checkout`) to the payment step, inside `hyva.checkout.payment.method.list`. When the browser event `checkout:payment:before-submit` is sent, they add both values to the payment's `extension_attributes`. **The checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them.**
 - Both forms show the value the cart already holds, mark fields `required` when the base module's configuration says so, and limit the text to the configured character limit.
+- The templates are written for a strict Content Security Policy, without `unsafe-inline` and `unsafe-eval` (Hyvä's `Hyva/default-csp` theme and the CSP build of Alpine.js), and for a store without one (`Hyva/default`).
 - An observer on Hyvä's config generator registers this module's `view/frontend/tailwind/module.css`, whose `@source` covers this module's templates, so the theme build includes their classes.
 
 ---

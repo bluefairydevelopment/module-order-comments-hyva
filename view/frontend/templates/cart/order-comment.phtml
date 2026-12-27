@@ -8,17 +8,20 @@
  * @var \Magento\Framework\View\Element\Template $block
  * @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel
  * @var \Magento\Framework\Escaper $escaper
+ * @var \Hyva\Theme\Model\ViewModelRegistry $viewModels
  */
 
 declare(strict_types=1);
+
+use Hyva\Theme\ViewModel\HyvaCsp;
 
 /** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel */
 $viewModel = $block->getData('view_model');
 
 /*
- * What the quote already holds. The Alpine state below seeds from this rather than from '',
- * because an empty field means "the shopper cleared it" to the server - so a
- * field that renders empty while a value is stored deletes that value.
+ * What the quote already holds. The fields below are rendered with it, because an empty field
+ * means "the shopper cleared it" to the server - so a field that renders empty while a value is
+ * stored deletes that value.
  */
 /**
  * NULL-SAFE ON PURPOSE. This template takes TWO layout arguments, and a
@@ -65,11 +68,11 @@ if (!$viewModel->isEnabled() || !$viewModel->isShowOnCart()) {
     return;
 }
 
-$dropdownEnabled  = $viewModel->isDropdownEnabled();
 $dropdownRequired = $viewModel->isDropdownRequired();
 $dropdownLabel    = $viewModel->getDropdownLabel();
 $dropdownPlaceholder = $viewModel->getDropdownPlaceholder();
 $dropdownValues   = $viewModel->getDropdownValues();
+$dropdownEnabled  = $viewModel->isDropdownEnabled() && $dropdownValues !== [];
 $textEnabled      = $viewModel->isTextEnabled();
 $textRequired     = $viewModel->isTextRequired();
 $textLabel        = $viewModel->getTextLabel();
@@ -79,132 +82,196 @@ if (!$dropdownEnabled && !$textEnabled) {
     return;
 }
 
+/** @var HyvaCsp $hyvaCsp */
+$hyvaCsp = $viewModels->require(HyvaCsp::class);
+
+$charsLeft = max(0, $charLimit - mb_strlen($currentText));
+
 $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
 ?>
 <script>
-function blueFairyCartOrderComment() {
-    return {
-        commentDropdown: '<?= $escaper->escapeJs($currentDropdown) ?>',
-        commentText: '<?= $escaper->escapeJs($currentText) ?>',
-        saveTimer: null,
-        saving: false,
-        saved: false,
-        error: false,
-        dropdownEnabled: <?= /* @noEscape */ ($dropdownEnabled && count($dropdownValues) > 0) ? 'true' : 'false' ?>,
-        dropdownRequired: <?= /* @noEscape */ $dropdownRequired ? 'true' : 'false' ?>,
-        dropdownLabel: '<?= $escaper->escapeJs($dropdownLabel) ?>',
-        dropdownPlaceholder: '<?= $escaper->escapeJs($dropdownPlaceholder) ?>',
-        dropdownValues: <?= /* @noEscape */ json_encode(array_map(
-            static fn (array $row): array => [
-                'value' => $row['value'] ?? '',
-                'label' => $row['label'] ?? '',
-            ],
-            $dropdownValues
-        ), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
-        textEnabled: <?= /* @noEscape */ $textEnabled ? 'true' : 'false' ?>,
-        textRequired: <?= /* @noEscape */ $textRequired ? 'true' : 'false' ?>,
-        textLabel: '<?= $escaper->escapeJs($textLabel) ?>',
-        charLimit: <?= /* @noEscape */ $charLimit ?>,
-        saveUrl: '<?= $escaper->escapeJs($escaper->escapeUrl($saveUrl)) ?>',
-        get remainingChars() {
-            if (this.charLimit <= 0) return null;
-            return this.charLimit - this.commentText.length;
-        },
-        init() {
-            this.$cleanup(() => {
-                if (this.saveTimer !== null) clearTimeout(this.saveTimer);
-            });
-        },
-        saveComment() {
-            clearTimeout(this.saveTimer);
-            this.saveTimer = setTimeout(() => {
-                this.saving = true;
-                this.saved = false;
-                this.error = false;
-                const body = new FormData();
-                body.append('form_key', hyva.getFormKey());
-                body.append('order_comment_dropdown', this.commentDropdown);
-                body.append('order_comment_text', this.commentText);
-                fetch(this.saveUrl, { method: 'POST', body: body })
-                    .then(r => r.json())
-                    .then(data => {
-                        this.saving = false;
-                        if (data.success) {
-                            this.saved = true;
-                            setTimeout(() => this.saved = false, 2000);
-                        } else {
-                            this.error = true;
-                            setTimeout(() => this.error = false, 3000);
-                        }
-                    })
-                    .catch(() => {
-                        this.saving = false;
-                        this.error = true;
-                        setTimeout(() => this.error = false, 3000);
-                    });
-            }, 800);
-        }
-    };
-}
-</script>
+(function () {
+    'use strict';
 
-<div x-data="blueFairyCartOrderComment()"
+    const TYPING_PAUSE = 800;
+
+    function blueFairyCartOrderComment() {
+        let saveTimer = null;
+        let statusTimer = null;
+        let isSending = false;
+        let isSaveWaiting = false;
+        let lastRequest = 0;
+        let saveBeforeLeaving = null;
+
+        return {
+            remainingChars: 0,
+            saving: false,
+            saved: false,
+            error: false,
+            init() {
+                saveBeforeLeaving = () => {
+                    if (saveTimer !== null || isSaveWaiting) {
+                        this.send(true);
+                    }
+                };
+                // keepalive lets this request finish after the page is gone.
+                window.addEventListener('pagehide', saveBeforeLeaving);
+                this.countChars();
+            },
+            destroy() {
+                window.removeEventListener('pagehide', saveBeforeLeaving);
+                saveBeforeLeaving();
+                clearTimeout(statusTimer);
+                // An answer that is still to come has nothing left to update.
+                lastRequest++;
+            },
+            onTextInput() {
+                this.countChars();
+                clearTimeout(saveTimer);
+                saveTimer = setTimeout(() => this.save(), TYPING_PAUSE);
+            },
+            onTextChange() {
+                // The shopper has left the field: no need to wait for the pause.
+                if (saveTimer !== null) {
+                    this.save();
+                }
+            },
+            countChars() {
+                const text = this.$root.querySelector('[name="order_comment_text"]');
+
+                if (text && text.maxLength > 0) {
+                    this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                }
+            },
+            save() {
+                clearTimeout(saveTimer);
+                saveTimer = null;
+                // One request at a time, so that an older value never arrives after a newer one.
+                if (isSending) {
+                    isSaveWaiting = true;
+                    return;
+                }
+                this.send(false);
+            },
+            send(isLeaving) {
+                const request = ++lastRequest;
+                const body = new FormData();
+
+                clearTimeout(saveTimer);
+                saveTimer = null;
+                isSaveWaiting = false;
+                isSending = true;
+                this.showStatus('saving');
+
+                body.append('form_key', hyva.getFormKey());
+                // A field that is switched off is not on the page and not sent, so its stored value stays.
+                this.$root.querySelectorAll('select, textarea').forEach((field) => {
+                    body.append(field.name, field.value);
+                });
+
+                fetch(this.$root.dataset.saveUrl, { method: 'POST', body: body, keepalive: isLeaving })
+                    .then((response) => (response.ok ? response.json() : null))
+                    .then((data) => Boolean(data && data.success))
+                    .catch(() => false)
+                    .then((isSaved) => {
+                        if (request !== lastRequest) {
+                            return;
+                        }
+                        isSending = false;
+                        if (isSaveWaiting) {
+                            this.send(false);
+                            return;
+                        }
+                        this.showStatus(isSaved ? 'saved' : 'error');
+                    });
+            },
+            showStatus(status) {
+                clearTimeout(statusTimer);
+                this.saving = status === 'saving';
+                this.saved = status === 'saved';
+                this.error = status === 'error';
+                if (this.saved || this.error) {
+                    statusTimer = setTimeout(() => this.showStatus(''), this.saved ? 2000 : 3000);
+                }
+            }
+        };
+    }
+
+    const register = () => Alpine.data('blueFairyCartOrderComment', blueFairyCartOrderComment);
+
+    // Alpine is already there when the cart replaces its content without loading the page again.
+    if (window.Alpine) {
+        register();
+    } else {
+        window.addEventListener('alpine:init', register, { once: true });
+    }
+})();
+</script>
+<?php $hyvaCsp->registerInlineScript() ?>
+
+<div x-data="blueFairyCartOrderComment"
+     data-save-url="<?= $escaper->escapeUrl($saveUrl) ?>"
      class="bluefairy-order-comment mt-6 mb-6 p-5 bg-white border border-gray-300 rounded-lg">
 
-    <?php if ($dropdownEnabled || $textEnabled): ?>
     <h3 class="text-lg font-semibold text-gray-800 mb-3">
         <?= $escaper->escapeHtml(__('Order Comments')) ?>
     </h3>
-    <?php endif; ?>
 
-    <template x-if="dropdownEnabled && dropdownValues.length > 0">
+    <?php if ($dropdownEnabled): ?>
         <div class="field order-comment-dropdown mb-4">
             <label class="label block mb-1 text-sm font-medium text-gray-700"
                    for="cart_order_comment_dropdown">
-                <span x-text="dropdownLabel"></span>
+                <span><?= $escaper->escapeHtml($dropdownLabel) ?></span>
             </label>
             <div class="control">
                 <select id="cart_order_comment_dropdown"
                         name="order_comment_dropdown"
                         class="form-select w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
-                        x-model="commentDropdown"
-                        @change="saveComment()"
-                        :required="dropdownRequired">
-                    <option value="" x-text="dropdownPlaceholder"></option>
-                    <template x-for="option in dropdownValues" :key="option.value">
-                        <option :value="option.value" x-text="option.label"></option>
-                    </template>
+                        @change="save"
+                        <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
+                    <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
+                    <?php foreach ($dropdownValues as $option): ?>
+                        <?php $value = (string) ($option['value'] ?? ''); ?>
+                        <option value="<?= $escaper->escapeHtmlAttr($value) ?>"
+                            <?= /* @noEscape */ $value !== '' && $value === $currentDropdown ? 'selected' : '' ?>
+                        ><?= $escaper->escapeHtml((string) ($option['label'] ?? '')) ?></option>
+                    <?php endforeach; ?>
                 </select>
             </div>
         </div>
-    </template>
+    <?php endif; ?>
 
-    <template x-if="textEnabled">
+    <?php if ($textEnabled): ?>
         <div class="field order-comment-text">
             <label class="label block mb-1 text-sm font-medium text-gray-700"
                    for="cart_order_comment_text">
-                <span x-text="textLabel"></span>
+                <span><?= $escaper->escapeHtml($textLabel) ?></span>
             </label>
             <div class="control">
+                <?php /* escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&". */ ?>
                 <textarea id="cart_order_comment_text"
                           name="order_comment_text"
                           rows="3"
                           class="form-textarea w-full border border-gray-300 rounded-md px-3 py-2 text-sm resize-y"
-                          x-model="commentText"
-                          @input="saveComment()"
-                          :required="textRequired"
-                          :maxlength="charLimit > 0 ? charLimit : null"
-                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions or notes for your order...')) ?>"></textarea>
-                <div class="flex justify-between mt-1" aria-live="polite">
-                    <template x-if="charLimit > 0">
-                        <span class="text-xs text-gray-400"
-                              x-text="remainingChars + ' <?= $escaper->escapeHtml(__('characters remaining')) ?>'"></span>
-                    </template>
-                    <span x-show="saving" class="text-xs text-gray-400"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
-                    <span x-show="saved" x-transition class="text-xs text-green-600"><?= $escaper->escapeHtml(__('Saved')) ?></span>
-                    <span x-show="error" x-transition class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Could not save. Please try again.')) ?></span>
-                </div>
+                          @input="onTextInput"
+                          @change="onTextChange"
+                          <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
+                          <?php if ($charLimit > 0): ?>maxlength="<?= (int) $charLimit ?>"<?php endif; ?>
+                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions or notes for your order...')) ?>"
+                ><?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
+                <?php if ($charLimit > 0): ?>
+                    <span class="text-xs text-gray-400">
+                        <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
+                        <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                    </span>
+                <?php endif; ?>
             </div>
         </div>
-    </template>
+    <?php endif; ?>
+
+    <div class="flex justify-between mt-1" aria-live="polite">
+        <span x-show="saving" x-cloak class="text-xs text-gray-400"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
+        <span x-show="saved" x-cloak x-transition class="text-xs text-green-600"><?= $escaper->escapeHtml(__('Saved')) ?></span>
+        <span x-show="error" x-cloak x-transition class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Could not save. Please try again.')) ?></span>
+    </div>
 </div>

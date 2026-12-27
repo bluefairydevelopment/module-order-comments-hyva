@@ -2,11 +2,26 @@
 
 ## Unreleased
 
+### Fixed
+- **The order comment fields are now written for stores with a strict Content Security Policy** (no `unsafe-inline`, no `unsafe-eval`, as with Hyvä's `Hyva/default-csp` theme). Under such a policy the browser refused their script and no field appeared, without a message to the merchant. The scripts are now registered with Hyvä, and the templates use only what the CSP build of Alpine.js can read.
+- The fields, their labels, options, limits and current values are part of the page's HTML. They no longer wait for a script to appear.
+- The script of the fields no longer raises an error in the browser's console on every cart and checkout page.
+- Cart page: a store with only the dropdown switched on now shows "Saving...", "Saved" and "Could not save. Please try again." too.
+- Cart page: when a shopper changes something while an earlier save is still running, the newest values are saved last, and the message is about them.
+- Cart page: a comment typed just before the shopper leaves the page is saved.
+- Cart page: an error page from the server is shown as a failed save.
+- A dropdown that is switched on and has no options no longer shows an empty panel.
+
 ### Changed
+- Cart page: a picked option is saved at once, and a text as soon as the shopper leaves the field. While the shopper is typing, it is still saved after a pause of 0.8 seconds.
+- Cart page: a field that is switched off is no longer sent with a save, so the value the cart holds for it stays.
+- The functions `blueFairyOrderComment()` and `blueFairyCartOrderComment()` are no longer global. The Alpine components have the same names, `x-data="blueFairyOrderComment"` and `x-data="blueFairyCartOrderComment"`. A theme that overrides one of the two templates keeps its own copy, which needs the same changes to work under a strict policy.
+- The README and `composer.json` say that the checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them.
 - The package no longer contains the repository's `.gitignore`.
 
 ### Tests
-- The test that keeps this module's templates inside Hyvä's Tailwind build now covers templates at any folder depth, and checks both styles of CSS comment. The module itself is unchanged.
+- New tests read every template for what a strict policy refuses, run the two templates and their scripts, and walk through the cart page in a browser. The checkout fields are walked through on a test page, not in Hyvä Checkout.
+- The test that keeps this module's templates inside Hyvä's Tailwind build now covers templates at any folder depth, and checks both styles of CSS comment.
 
 ## 1.2.2 — 2026-10-28
 

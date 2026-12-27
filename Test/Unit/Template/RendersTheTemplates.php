@@ -1,0 +1,212 @@
+<?php
+
+/**
+ * Copyright (c) 2026 Blue Fairy Development LLC. MIT licence; see LICENSE.txt.
+ */
+
+declare(strict_types=1);
+
+namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
+
+use DOMDocument;
+use DOMXPath;
+use Magento\Framework\App\ObjectManager;
+use Magento\Framework\Escaper;
+use Magento\Framework\ObjectManagerInterface;
+use Magento\Framework\Translate\InlineInterface;
+use Magento\Framework\ZendEscaper;
+use ReflectionProperty;
+
+/**
+ * Runs a shipped template with stand-ins for its block, its settings and Hyvä's view models, and
+ * Magento's own escaper. What comes back is the page as it is before any script has run.
+ */
+trait RendersTheTemplates
+{
+    /** @var int how often the last rendered template called registerInlineScript() */
+    private int $registeredScripts = 0;
+
+    /** @return array<string, array{string}> */
+    public static function bothTemplates(): array
+    {
+        return ['cart' => ['cart'], 'checkout' => ['checkout']];
+    }
+
+    /**
+     * @param string $template cart or checkout
+     * @param array<string, mixed> $settings overrides of a store with both fields switched on
+     * @param array{string, string}|null $stored dropdown and text of the cart; null is a layout without comment_values
+     */
+    private function render(string $template, array $settings = [], ?array $stored = ['', '']): string
+    {
+        $path = dirname(__DIR__, 3) . '/view/frontend/templates/' . $template . '/order-comment.phtml';
+        self::assertFileExists($path, 'the template moved - this test is measuring nothing');
+
+        $instance = new ReflectionProperty(ObjectManager::class, '_instance');
+        $before = $instance->getValue();
+        $inline = $this->createStub(InlineInterface::class);
+        $inline->method('isAllowed')->willReturn(false);
+        $objects = $this->createStub(ObjectManagerInterface::class);
+        $objects->method('get')->willReturnCallback(
+            static fn (string $type): object => match ($type) {
+                InlineInterface::class => $inline,
+                ZendEscaper::class => new ZendEscaper(),
+            }
+        );
+        $instance->setValue(null, $objects);
+
+        $csp = $this->hyvaCsp();
+        ob_start();
+        try {
+            $this->includeTemplate($path, $this->block($settings, $stored), new Escaper(), $this->viewModels($csp));
+        } finally {
+            $html = (string) ob_get_clean();
+            $instance->setValue(null, $before);
+        }
+        $this->registeredScripts = $csp->registered;
+
+        return $html;
+    }
+
+    /**
+     * The variables of a Hyvä template. They are used by the included file.
+     *
+     * @SuppressWarnings(PHPMD.UnusedFormalParameter)
+     */
+    private function includeTemplate(string $path, object $block, Escaper $escaper, object $viewModels): void
+    {
+        // phpcs:ignore Magento2.Security.IncludeFile -- test only: runs one of this package's two templates; the path is built here, not from input
+        include $path;
+    }
+
+    private function hyvaCsp(): object
+    {
+        return new class {
+            /** @var int */
+            public int $registered = 0;
+
+            public function registerInlineScript(): void
+            {
+                $this->registered++;
+            }
+        };
+    }
+
+    private function viewModels(object $csp): object
+    {
+        return new class ($csp) {
+            public function __construct(private readonly object $csp)
+            {
+            }
+
+            public function require(string $class): object
+            {
+                if ($class !== \Hyva\Theme\ViewModel\HyvaCsp::class) {
+                    throw new \LogicException('the template asked for ' . $class);
+                }
+
+                return $this->csp;
+            }
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     * @param array{string, string}|null $stored
+     */
+    private function block(array $settings, ?array $stored): object
+    {
+        $settings += [
+            'isEnabled' => true,
+            'isShowOnCart' => true,
+            'isDropdownEnabled' => true,
+            'isDropdownRequired' => false,
+            'getDropdownLabel' => 'Delivery preference',
+            'getDropdownPlaceholder' => 'Please select...',
+            'getDropdownValues' => [
+                ['value' => 'door', 'label' => 'Leave at the door'],
+                ['value' => 'neighbour', 'label' => 'Leave with a neighbour'],
+            ],
+            'isTextEnabled' => true,
+            'isTextRequired' => false,
+            'getTextLabel' => 'Order instructions',
+            'getCharLimit' => 120,
+        ];
+        $config = new class ($settings) {
+            /** @param array<string, mixed> $settings */
+            public function __construct(private readonly array $settings)
+            {
+            }
+
+            /** @param mixed[] $arguments */
+            public function __call(string $name, array $arguments): mixed
+            {
+                if (!array_key_exists($name, $this->settings)) {
+                    throw new \LogicException('the template asked for the setting ' . $name);
+                }
+
+                return $this->settings[$name];
+            }
+        };
+        $values = $stored === null ? null : new class (...$stored) {
+            public function __construct(private readonly string $dropdown, private readonly string $text)
+            {
+            }
+
+            public function getDropdown(): string
+            {
+                return $this->dropdown;
+            }
+
+            public function getText(): string
+            {
+                return $this->text;
+            }
+        };
+
+        return new class (['view_model' => $config, 'comment_values' => $values]) {
+            /** @param array<string, object|null> $data */
+            public function __construct(private readonly array $data)
+            {
+            }
+
+            public function getData(string $key): ?object
+            {
+                return $this->data[$key];
+            }
+
+            public function getUrl(string $route): string
+            {
+                return 'https://store.invalid/' . $route . '/';
+            }
+        };
+    }
+
+    private function page(string $html): DOMXPath
+    {
+        $document = new DOMDocument();
+        $before = libxml_use_internal_errors(true);
+        $document->loadHTML('<?xml encoding="utf-8"?><body>' . $html . '</body>');
+        libxml_clear_errors();
+        libxml_use_internal_errors($before);
+
+        return new DOMXPath($document);
+    }
+
+    /** The text a shopper finds in the text field, or null when there is no such field. */
+    private function textIn(DOMXPath $page): ?string
+    {
+        return $page->query('//textarea[@name="order_comment_text"]')->item(0)?->textContent;
+    }
+
+    /** @return string[] the values of the options that are selected in the page's HTML */
+    private function selectedIn(DOMXPath $page): array
+    {
+        $values = [];
+        foreach ($page->query('//select[@name="order_comment_dropdown"]/option[@selected]') as $option) {
+            $values[] = $option->getAttribute('value');
+        }
+
+        return $values;
+    }
+}

@@ -1,0 +1,16 @@
+{
+    "name": "bluefairy-test/module-order-comments-stand-in",
+    "description": "Test only: a page with the checkout comment fields, for the walkthrough in Test/Playwright",
+    "type": "magento2-module",
+    "version": "1.0.0",
+    "license": "MIT",
+    "require": {
+        "bluefairy/module-order-comments-hyva": "*"
+    },
+    "autoload": {
+        "files": ["registration.php"],
+        "psr-4": {
+            "BlueFairyTest\\OrderCommentsStandIn\\": ""
+        }
+    }
+}

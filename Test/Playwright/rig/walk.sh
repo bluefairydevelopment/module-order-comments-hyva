@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+#
+# walk.sh [--install 249|248] [--break old-templates|unregistered] - the walkthrough of the order comments on a Hyvä
+# store, started on a developer machine: the rig gets the commit from GitHub and runs it, and the run folder comes back.
+# Commit and push first. Nothing is tested on this machine.
+#
+#   RIG_HOME    a checkout of magento-rig (its bin/rig and infra/, with host-rig-walk.sh). Required.
+#   E2E_RUNS    where run folders go. Required.
+#   UAT_KEEP=1  leave the store on the rig for a look.
+#   UAT_PLAYWRIGHT  a node_modules/playwright folder on the rig, to try before the usual places.
+#
+# --break changes the package before it is installed, to see the walkthrough go red (README.md says which tests).
+# The rig must be started. It is not stopped here. Exit status: box.sh's, or that of the step before it that stopped the
+# run (6: no turn in the rig's queue), or 2 when this could not start or bring the folder back.
+set -euo pipefail
+
+COMMAND="walk.sh $*"
+INSTALL=249 BREAK=- THEMES=hyva-strict,hyva-permissive,hyva-strict-cached,hyva-permissive-cached,luma
+while [ $# -gt 0 ]; do
+    case $1 in
+        --install) INSTALL=${2:?--install needs a value}; shift 2 ;;
+        --break) BREAK=${2:?--break needs a value}; shift 2 ;;
+        *) sed -n '3,16p' "$0"; exit 2 ;;
+    esac
+done
+case $INSTALL in 249 | 248) ;; *) echo "unknown install $INSTALL" >&2; exit 2 ;; esac
+case $BREAK in - | old-templates | unregistered) ;; *) echo "unknown break $BREAK" >&2; exit 2 ;; esac
+[ -x "${RIG_HOME:-}/bin/rig" ] || { echo "RIG_HOME must be a checkout of magento-rig (bin/rig)" >&2; exit 2; }
+[ -n "${E2E_RUNS:-}" ] || { echo "E2E_RUNS must name the folder for the run folders" >&2; exit 2; }
+rig() { "$RIG_HOME/bin/rig" --host ssh "$@"; }
+
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+COMMIT=$(git rev-parse HEAD)
+RUN=$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:7}
+[ "$BREAK" = - ] || { RUN=$RUN-$BREAK; THEMES=hyva-strict,hyva-permissive; }
+DIR=uat-order-comments-hyva/$RUN
+TARGET=$E2E_RUNS/$RUN
+
+echo "run $RUN"
+# The rig gets the commit from GitHub. It refuses a checkout with changes, and a commit that has not been pushed.
+"$RIG_HOME/bin/rig" --host fetch "$PWD" "$DIR/repo" || exit 2
+
+# Beside it, the rig's own scripts for a throwaway store, and what this run is.
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+mkdir "$TMP/shotstore"
+cp "$RIG_HOME/infra/host/host-rig-shotstore.sh" "$RIG_HOME/infra/host/host-rig-walk.sh" \
+    "$RIG_HOME/infra/aws/rig-snapshot.sh" "$RIG_HOME/infra/aws/rig-lib.sh" "$TMP/shotstore/"
+printf 'commit=%s\ntree=%s\ncommand=%s\n' "$COMMIT" "$(git rev-parse "$COMMIT^{tree}")" "$COMMAND" > "$TMP/revision"
+STATUS=0
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$TMP" -cf - . | rig "tar -xf - -C $DIR" || STATUS=$?
+
+[ "$STATUS" != 0 ] ||
+    rig "UAT_KEEP=${UAT_KEEP:-0} UAT_PLAYWRIGHT=$(printf %q "${UAT_PLAYWRIGHT:-}") bash $DIR/repo/Test/Playwright/rig/box.sh $RUN $INSTALL $BREAK $THEMES" < /dev/null ||
+    STATUS=$?
+
+# box.sh makes run/ first of all. Without it nothing was tested, and there is no record to bring back.
+if [ "$(rig "[ -d $DIR/run ] || echo none" < /dev/null)" = none ]; then
+    [ "$STATUS" != 0 ] || STATUS=2
+    echo "NOT RUN: it stopped before the walkthrough started, with exit status $STATUS" >&2
+    rig "rm -rf $DIR" < /dev/null || echo "~/$DIR is still on the rig" >&2
+    exit "$STATUS"
+fi
+
+# The record comes back whatever the result was.
+mkdir -p "$TARGET"
+if ! rig "tar -C $DIR/run -cf - ." | tar -xf - -C "$TARGET" || [ ! -s "$TARGET/summary.txt" ]; then
+    echo "The run folder did not come back; it is in ~/$DIR/run on the rig" >&2
+    exit 2
+fi
+[ "${UAT_KEEP:-0}" = 1 ] || rig "rm -rf $DIR" || echo "~/$DIR is still on the rig" >&2
+echo "run folder: $TARGET"
+exit "$STATUS"

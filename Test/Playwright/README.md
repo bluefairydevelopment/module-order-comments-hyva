@@ -1,0 +1,85 @@
+# Walkthrough of the order comments on a Hyvä store
+
+What a shopper does with the order comments and must see, on a Hyvä store with a strict security policy and on one with
+Magento's permissive one. Each of the two with the full page and block caches off, and again with both on.
+
+**The cart page**, `specs/cart.spec.js`:
+
+1. The shopper picks an option and types a comment, sees the count go down, "Saving..." and then "Saved", and finds both
+   again after a reload.
+2. A comment that was cleared stays empty.
+3. A save the store refuses says "Could not save. Please try again.", and the next one works.
+4. An error page instead of an answer says so too.
+5. A shopper who leaves right after typing finds the comment again.
+6. The fields go on working when the cart updates itself after a new quantity.
+7. A store with only the dropdown shows the messages too.
+
+**The checkout fields**, `specs/checkout.spec.js`, on a page of their own (see below):
+
+1. They show the comment of the cart, and the count follows the typing.
+2. The payment gets what is in the fields.
+
+Each of these ends with: no error in the browser's console, no refused script, no answer that is an error.
+`specs/watching.spec.js` plants an inline script and an error, and shows that both would have been noticed.
+
+**Luma**, `specs/luma.spec.js`: a Luma cart has the fields of the base module and not these.
+
+That is 10 tests in each of the four Hyvä themes and 1 in Luma: 41.
+
+## The checkout fields are not tested inside Hyvä Checkout
+
+`rig/stand-in` is a small module for the throwaway store only. Its page, `/ocstandin/`, has a plain list of blocks with
+the name `hyva.checkout.payment.method.list`, and the package's own checkout layout puts the fields into it. The test
+then sends the event `checkout:payment:before-submit` itself. So it shows that the fields work under both policies and
+what they add to a payment. It does not show that Hyvä Checkout has that block, that it sends that event, or that the
+fields start when it adds them to a page that is already open.
+
+## Run it
+
+On a developer machine, with the rig started. `RIG_HOME` is a checkout of `magento-rig`. Nothing is tested on the
+developer machine. The rig gets the commit from GitHub, so commit and push first.
+
+```
+RIG_HOME=/path/to/magento-rig E2E_RUNS=/path/to/run-folders bash Test/Playwright/rig/walk.sh
+```
+
+`--install` names the install that is copied: 249 (the default) or 248. It must have the rig's Hyvä store views, `hyva`
+and `hyvans`, and run in developer mode: only then does Magento say whether a page came from its cache. The base module
+is the newest release its repositories offer; `summary.txt` names its version.
+
+The command fetches the commit on the rig, copies the install to a throwaway store, installs the package a merchant
+would get, runs the tests, copies the record back and drops the store. The record is in `$E2E_RUNS/<UTC>-<commit>/`:
+`summary.txt`, `report/` (Playwright's report and `results.json`), `screenshots/` (`<spec>-<step>-<theme>.png`) and
+`log.txt`.
+
+The exit status is 0 only when all 41 tests ran, passed and have a picture, and the store is gone again. A new test
+changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
+the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
+Look at the pictures. A test sees that a text is there, not that it is readable. The store has the stylesheet Hyvä
+ships, not one built with this module's templates, so a few distances and colours are missing in them.
+
+The product and the comments are made up, and the copy has Magento's mail switched off.
+
+## See it fail
+
+| | What is changed in the package | Red |
+| :--- | :--- | :--- |
+| `--break old-templates` | The templates from before they were written for a strict policy | Strict: all but the planted one, at "the comment fields are on the page". Permissive: all but the planted one, because the script throws an error on every page |
+| `--break unregistered` | The scripts are not registered with Hyvä | Strict: all but the planted one, at "the script of the comment fields has started". Permissive: none |
+
+A break runs in `hyva-strict` and `hyva-permissive`. The exit status is 0 only when exactly these tests failed.
+`summary.txt` then says `BREAK CAUGHT`, and names the failed tests under the totals. Anything else is not 0.
+
+## What it makes on the rig
+
+| | |
+| :--- | :--- |
+| Folder | `~/uat-order-comments-hyva/<run>`, removed when the record has been copied back |
+| Store | `~/shots/ochuat_<YYMMDD>_<HHMMSS>`, a copy of the install |
+| Database | `shot_ochuat_<YYMMDD>_<HHMMSS>` |
+| Search indexes | those whose name starts with `shot_ochuat_<YYMMDD>_<HHMMSS>_` |
+| Port | one, 30000 to 34999, on the rig itself only |
+
+All but the first are removed when the run ends, also when it fails. If that does not work, the exit status is not 0.
+During the run the queue lock is held and the cron jobs of the installs are paused; both are given back. `UAT_KEEP=1`
+keeps the store and the folder, and the output ends with the command that removes the store.
