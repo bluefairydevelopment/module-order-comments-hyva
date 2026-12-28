@@ -268,8 +268,8 @@ test('11 a shopper who clicks a link right after typing finds the comment again 
     const fields = await cartOf(page, testInfo);
     await write(fields, TEXT);
     // The link to the contact page in Hyvä's footer.
-    await page.locator(`a[href$="${CACHED_PAGE}"]`).first().click();
-    await page.waitForURL((url) => url.pathname === CACHED_PAGE);
+    await page.locator('a[href$="/contact/"]').first().click();
+    await page.waitForURL((url) => url.pathname === '/contact/');
 
     // As in test 5, the first cart page can still be without it.
     await expect(async () => {

@@ -17,8 +17,8 @@ const THEMES = {
 const CACHED = '-cached';
 const isStrict = (theme) => theme.startsWith('hyva-strict');
 
-/** A page of Magento itself that the full page cache keeps. */
-const CACHED_PAGE = '/contact/';
+/** A page of the installs that the full page cache keeps. Not the contact page: Magento's captcha keeps that out. */
+const CACHED_PAGE = '/customer-service';
 
 /** Order Comments as the walkthrough has it: both fields, on the cart page too, at most 120 characters. */
 const SETTINGS = {
