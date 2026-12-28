@@ -79,10 +79,13 @@ async function noteLeaving(page) {
         };
     });
 }
-/** The comment went out once, when the page was asked if it may go: the browser asks for the next one after that. */
+/**
+ * The comment first went out when the page was asked if it may go: the browser asks for the next one after that. When
+ * the next page comes before the answer, Chrome calls the save failed, and the fields send it again on their way out.
+ */
 async function expectSentOnLeaving(page) {
     const saves = await page.evaluate(() => sessionStorage.getItem('walkthroughSaves'));
-    expect(saves, 'the comment was sent before the browser asked for the next page').toBe('beforeunload ');
+    expect(saves, 'the comment was sent before the browser asked for the next page').toMatch(/^beforeunload (pagehide )?$/);
 }
 
 /** What a shopper sees of the comment fields on this page. */
