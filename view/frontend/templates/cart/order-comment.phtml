@@ -112,6 +112,7 @@ $saveError = (string) __('Could not save. Please try again.');
     // With the arrow keys a shopper goes through every option on the way to the right one.
     const OPTION_PAUSE = 300;
     const ANSWER_LIMIT = 20000;
+    const HTML_CAN_BE_OLD_FOR = 20000;
     const SAVED_SHOWN_FOR = 2000;
     // What a browser still sends for a page that has gone. It refuses a larger body with keepalive. Two requests under
     // way share this allowance: when a shopper leaves during a save and both together are larger, the second is lost.
@@ -119,11 +120,12 @@ $saveError = (string) __('Could not save. Please try again.');
 
     /*
      * This belongs to the page and not to one panel: Hyvä puts a new panel on the page whenever the cart changes, and
-     * its HTML can be older than what the shopper has typed since. By field name: the value now, and every value this
-     * page has had from the store or sent to it.
+     * its HTML can be older than what the shopper has typed since. By field name: the value now, every value this page
+     * has had from the store or sent to it, and when the store last confirmed one.
      */
     const values = {};
     const known = {};
+    const savedAt = {};
     const unsaved = new Set();
     let request = null;
     let pauseTimer = null;
@@ -142,20 +144,31 @@ $saveError = (string) __('Could not save. Please try again.');
         known[name] = (known[name] || new Set()).add(value);
     }
 
+    // The value in the HTML. The field itself can have another one: some browsers put back what was typed before.
+    function renderedIn(field) {
+        const selected = field.querySelector('option[selected]');
+
+        return (selected ? selected.value : field.defaultValue || '').replace(/\r\n?/g, '\n');
+    }
+
     /*
-     * What a new panel shows. A value that is not saved yet stays, and is on its way already. A saved one stays when
-     * the HTML has a value this page knows, because then the HTML is from before the save. Any other value is newer,
-     * for example from another tab, and wins. Nothing is sent for it.
+     * What a new panel shows. A value that is not saved yet stays, and is on its way already. A value saved moments ago
+     * stays when the HTML has one this page knows, because then the HTML is from before the save. In all other cases
+     * the HTML is right, for example after a change in another tab. Nothing is sent for it.
      */
     function fill(field) {
-        const { name, value: rendered } = field;
+        const { name } = field;
+        const rendered = renderedIn(field);
+        const isOld = Date.now() - savedAt[name] < HTML_CAN_BE_OLD_FOR && known[name].has(rendered);
 
-        if (unsaved.has(name) || (known[name] && known[name].has(rendered))) {
+        if (unsaved.has(name) || isOld) {
             field.value = values[name];
             if (field.value !== values[name]) {
                 // The store no longer has this option.
                 field.value = rendered;
             }
+        } else if (field.value !== rendered) {
+            enter(field);
         }
         if (!unsaved.has(name)) {
             values[name] = field.value;
@@ -177,7 +190,7 @@ $saveError = (string) __('Could not save. Please try again.');
         clearTimeout(pauseTimer);
         pauseTimer = null;
         if (hasNews() && (isLeaving || !request)) {
-            send(isLeaving);
+            send();
         }
     }
 
@@ -187,11 +200,11 @@ $saveError = (string) __('Could not save. Please try again.');
     }
 
     // Only fields the shopper changed are sent. The store leaves a field that is not sent as it is.
-    function send(isLeaving) {
+    function send() {
         const sent = { values: {} };
         const controller = new AbortController();
         // Without an answer in this time the save has failed, and no longer keeps the next one waiting.
-        const limitTimer = isLeaving ? null : setTimeout(() => controller.abort(), ANSWER_LIMIT);
+        const limitTimer = setTimeout(() => controller.abort(), ANSWER_LIMIT);
         const body = new URLSearchParams({ form_key: hyva.getFormKey() });
 
         unsaved.forEach((name) => {
@@ -225,15 +238,18 @@ $saveError = (string) __('Could not save. Please try again.');
 
         request = null;
         if (answer.success) {
-            Object.keys(answered.values)
-                .filter((name) => answered.values[name] === values[name])
-                .forEach((name) => unsaved.delete(name));
+            Object.keys(answered.values).forEach((name) => {
+                savedAt[name] = Date.now();
+                if (answered.values[name] === values[name]) {
+                    unsaved.delete(name);
+                }
+            });
         }
         if (!isOutdated) {
             // The store's own message says what is wrong, also when trying again does not help.
             show(answer.success ? 'saved' : 'error', answer.message);
         } else if (pauseTimer === null) {
-            send(false);
+            send();
         }
     }
 

@@ -28,14 +28,24 @@ function scriptOf(template) {
     return scripts[0][1];
 }
 
-/** A field. Like a browser's, a dropdown has the value '' when it is given one that is not among its options. */
+/**
+ * A field with this value in the HTML. Like a browser's, a dropdown has the value '' when it is given one that is not
+ * among its options, and has no defaultValue.
+ */
 function fieldWith(name, value, maxLength, options) {
-    const allowed = (wanted) => (name !== DROPDOWN || options.includes(wanted) ? wanted : '');
-    let current = allowed(value);
+    const isDropdown = name === DROPDOWN;
+    const allowed = (wanted) => (!isDropdown || options.includes(wanted) ? wanted : '');
+    const lines = (text) => text.replaceAll('\r\n', '\n');
+    let current = lines(allowed(value));
 
     return {
         name,
         maxLength,
+        defaultValue: isDropdown ? undefined : value,
+        querySelector: (selector) => {
+            assert.equal(selector, 'option[selected]');
+            return isDropdown && allowed(value) !== '' ? { value } : null;
+        },
         get value() {
             return current;
         },
@@ -52,7 +62,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
  * A page with the template's component on it. `fields` maps the names of the fields that are switched on to
  * [value, limit]. Time stands still until clock.pass() is called, and a request waits until the test answers it.
  */
-function open(template, fields, { dataset = {}, alpineIsRunning = false } = {}) {
+function open(template, fields, { dataset = {}, alpineIsRunning = false, restored = {} } = {}) {
     const listeners = {};
     const requests = [];
     const timers = new Map();
@@ -115,6 +125,7 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false } = {}) 
                     fail: () => reject(new TypeError('Failed to fetch'))
                 });
             }),
+        Date: { now: () => now },
         setTimeout: (run, ms) => {
             timers.set(nextTimer, { run, at: now + ms });
             return nextTimer++;
@@ -134,11 +145,13 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false } = {}) 
     assert.equal(names.length, 1, 'one component expected');
 
     /** Alpine starts the component on a panel with these fields. */
-    function start(shown, options = ['', 'door', 'neighbour']) {
+    function start(shown, options = ['', 'door', 'neighbour'], putBack = {}) {
         const component = registered[names[0]]();
         const elements = Object.entries(shown).map(([name, [value, maxLength = -1]]) =>
             fieldWith(name, value, maxLength, options)
         );
+
+        elements.filter(({ name }) => name in putBack).forEach((field) => (field.value = putBack[field.name]));
 
         component.$root = {
             dataset: { saveUrl: SAVE_URL, saveError: SAVE_ERROR, ...dataset },
@@ -153,7 +166,7 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false } = {}) 
     }
 
     return {
-        ...start(fields),
+        ...start(fields, undefined, restored),
         name: names[0],
         requests,
         clock,
@@ -297,18 +310,39 @@ test('cart: a save without an answer has failed after 20 seconds, and the next o
     assert.equal(page.requests.length, 2);
 });
 
-test('cart: a save sent on leaving has no time limit', async () => {
+test('cart: a save sent on leaving does not block later ones when the page stays, as after a download', async () => {
     const page = cart();
 
     page.type('Ring twice.');
     page.dispatch('beforeunload');
-    page.clock.pass(60_000);
+    page.clock.pass(20_000);
     await settle();
-    assert.equal(page.status(), 'saving');
-    page.requests[0].answer({ success: true });
+    assert.equal(page.status(), 'error');
+    page.choose('door');
+    assert.equal(page.requests.length, 2);
+    page.requests[1].answer({ success: true });
     await settle();
     assert.equal(page.status(), 'saved');
     assert.equal(page.clock.pending(), 1, 'only the timer of the message');
+});
+
+test('cart: what the browser put back into a field is sent when the shopper leaves it', () => {
+    const stored = { [DROPDOWN]: ['door'], [TEXT]: ['Ring\r\nonce.', 120] };
+    const same = open('cart', stored);
+
+    same.component.onFieldLeft();
+    assert.equal(same.requests.length, 0, 'the fields have what the store has');
+
+    const page = open('cart', stored, { restored: { [DROPDOWN]: '', [TEXT]: 'Ring twice.' } });
+
+    assert.equal(page.requests.length, 0);
+    page.component.onFieldLeft();
+    assert.equal(page.field(TEXT).value, 'Ring twice.');
+    assert.deepEqual(page.requests[0].sent, {
+        form_key: 'key-of-the-shopper',
+        [DROPDOWN]: '',
+        [TEXT]: 'Ring twice.'
+    });
 });
 
 test('cart: a line break is sent as one character', () => {
@@ -551,6 +585,7 @@ for (const runsScripts of [false, true]) {
             page.requests.at(-1).answer({ success: true });
             await settle();
         }
+        page.clock.pass(19_999);
         for (const stale of ['Ring.', 'Ring once.']) {
             page.replace({ [DROPDOWN]: [''], [TEXT]: [stale, 120] }, { runsScripts });
             assert.equal(page.field(TEXT).value, 'Ring twice.');
@@ -574,9 +609,14 @@ for (const runsScripts of [false, true]) {
         page.dispatch('beforeunload');
         assert.equal(page.requests.length, 1, 'nothing is sent');
 
-        // It is this page's own text from now on.
-        page.replace({ [DROPDOWN]: ['door'], [TEXT]: ['Ring once.', 120] }, { runsScripts });
-        assert.equal(page.field(TEXT).value, 'From the other tab.');
+        // Later the other tab goes back to what this page had before, and then clears the text.
+        page.clock.pass(20_000);
+        for (const text of ['Ring once.', '']) {
+            page.replace({ [DROPDOWN]: ['door'], [TEXT]: [text, 120] }, { runsScripts });
+            assert.equal(page.field(TEXT).value, text);
+            page.component.onFieldLeft();
+        }
+        assert.equal(page.requests.length, 1, 'nothing is sent');
         page.choose('neighbour');
         assert.deepEqual(page.requests[1].sent, { form_key: 'key-of-the-shopper', [DROPDOWN]: 'neighbour' });
     });

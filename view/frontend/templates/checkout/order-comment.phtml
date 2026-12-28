@@ -65,6 +65,8 @@ $textLength = intdiv(
     2
 );
 $charsLeft = max(0, $charLimit - $textLength);
+
+// The asterisk on a required field is for the eye only. A screen reader announces the "required" attribute.
 ?>
 <script>
 (function () {
@@ -140,6 +142,7 @@ $charsLeft = max(0, $charLimit - $textLength);
         <div class="field order-comment-dropdown">
             <label class="label" for="order_comment_dropdown">
                 <span><?= $escaper->escapeHtml($dropdownLabel) ?></span>
+                <?php if ($dropdownRequired): ?><span class="text-red-600" aria-hidden="true">*</span><?php endif; ?>
             </label>
             <div class="control">
                 <select id="order_comment_dropdown"
@@ -162,6 +165,7 @@ $charsLeft = max(0, $charLimit - $textLength);
         <div class="field order-comment-text">
             <label class="label" for="order_comment_text">
                 <span><?= $escaper->escapeHtml($textLabel) ?></span>
+                <?php if ($textRequired): ?><span class="text-red-600" aria-hidden="true">*</span><?php endif; ?>
             </label>
             <div class="control">
                 <?php /* escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&". */ ?>
@@ -171,12 +175,15 @@ $charsLeft = max(0, $charLimit - $textLength);
                           class="form-textarea"
                           @input="countChars"
                           <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
-                          <?php if ($charLimit > 0): ?>maxlength="<?= (int) $charLimit ?>"<?php endif; ?>
+                          <?php if ($charLimit > 0): ?>
+                              maxlength="<?= (int) $charLimit ?>"
+                              aria-describedby="order_comment_text_left"
+                          <?php endif; ?>
                           placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"
                 >
 <?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
-                    <span class="order-comment-counter">
+                    <span id="order_comment_text_left" class="order-comment-counter">
                         <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
                         <?= $escaper->escapeHtml(__('characters remaining')) ?>
                     </span>

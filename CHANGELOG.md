@@ -15,7 +15,8 @@
 - Cart page: a comment typed while the cart updates itself, for example after a new quantity, no longer disappears.
 - Cart page: a line break counts as one character. A comment with line breaks could lose its end at the character limit, although the page said "Saved".
 - Cart page: the messages no longer move the cart up and down.
-- Cart page: the counter is announced with the text field, required fields are marked with an asterisk, and the counter and the messages have more contrast.
+- The counter is announced with the text field, and required fields are marked with an asterisk.
+- Cart page: the counter and the messages have more contrast.
 - The classes of the templates are now also found by Hyvä themes built with Tailwind CSS 3. Rebuild the theme's CSS after the update.
 - The counter no longer jumps when the page has loaded and the comment has an emoji or a line break in it.
 - A line break at the start of a comment is no longer lost.

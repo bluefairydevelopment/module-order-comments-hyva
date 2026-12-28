@@ -86,21 +86,33 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         self::assertSame(1, $required->query('//textarea[@required]')->length);
     }
 
-    /** An asterisk for the eye, on the required field only. A screen reader announces the attribute instead. */
-    public function testTheCartShowsWhichFieldIsRequired(): void
+    /**
+     * An asterisk for the eye, on the required field only. A screen reader announces the attribute instead.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheRequiredFieldHasAnAsterisk(string $template): void
     {
-        $mark = static fn (string $field): string => '//label[@for="cart_order_comment_' . $field . '"]'
+        $prefix = $template === 'cart' ? 'cart_' : '';
+        $mark = static fn (string $field): string => '//label[@for="' . $prefix . 'order_comment_' . $field . '"]'
             . '/span[@aria-hidden="true"][text()="*"]';
         foreach (['isDropdownRequired' => ['dropdown', 'text'], 'isTextRequired' => ['text', 'dropdown']] as $on => $of) {
-            $page = $this->page($this->render('cart', [$on => true]));
+            $page = $this->page($this->render($template, [$on => true]));
             self::assertSame(1, $page->query($mark($of[0]))->length, $on);
             self::assertSame(0, $page->query($mark($of[1]))->length, $on);
         }
     }
 
-    public function testTheCartTextIsDescribedByItsCounter(): void
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheTextIsDescribedByItsCounter(string $template): void
     {
-        $page = $this->page($this->render('cart'));
+        $page = $this->page($this->render($template));
         $id = $page->evaluate('string(//textarea/@aria-describedby)');
         self::assertNotSame('', $id);
         self::assertStringContainsString(
@@ -108,7 +120,7 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
             $page->evaluate('string(//*[@id="' . $id . '"])')
         );
 
-        $free = $this->page($this->render('cart', ['getCharLimit' => 0]));
+        $free = $this->page($this->render($template, ['getCharLimit' => 0]));
         self::assertSame(0, $free->query('//textarea[@aria-describedby]')->length, 'there is no counter to point to');
     }
 
