@@ -15,8 +15,12 @@ declare(strict_types=1);
 
 use Hyva\Theme\ViewModel\HyvaCsp;
 
-/** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel */
+/** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider|null $viewModel */
 $viewModel = $block->getData('view_model');
+// A theme's layout can declare this block again without its arguments. Then there is nothing to show.
+if ($viewModel === null) {
+    return;
+}
 
 /*
  * What the quote already holds. The fields below are rendered with it, because an empty field
@@ -85,8 +89,12 @@ if (!$dropdownEnabled && !$textEnabled) {
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
-// The browser counts a line break as one character. A comment saved by another page can have it as two.
-$charsLeft = max(0, $charLimit - mb_strlen(str_replace("\r\n", "\n", $currentText)));
+// Counted as the browser counts: a line break is one character, and one such as an emoji is two.
+$textLength = intdiv(
+    strlen((string) mb_convert_encoding(str_replace("\r\n", "\n", $currentText), 'UTF-16LE', 'UTF-8')),
+    2
+);
+$charsLeft = max(0, $charLimit - $textLength);
 
 $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
 $saveError = (string) __('Could not save. Please try again.');
@@ -357,6 +365,7 @@ $saveError = (string) __('Could not save. Please try again.');
             </label>
             <div class="control">
                 <?php /* escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&". */ ?>
+                <?php /* The browser drops one line break after the tag. Without this one it would be the shopper's. */ ?>
                 <textarea id="cart_order_comment_text"
                           name="order_comment_text"
                           rows="3"
@@ -369,7 +378,8 @@ $saveError = (string) __('Could not save. Please try again.');
                               aria-describedby="cart_order_comment_text_left"
                           <?php endif; ?>
                           placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions or notes for your order...')) ?>"
-                ><?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
+                >
+<?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
                     <span id="cart_order_comment_text_left" class="text-xs text-gray-600">
                         <span x-text="remainingChars"><?= (int) $charsLeft ?></span>

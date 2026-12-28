@@ -20,6 +20,6 @@
         }
     },
     "suggest": {
-        "hyva-themes/magento2-hyva-checkout": "This package's checkout layout adds the comment fields to the block hyva.checkout.payment.method.list. The checkout fields have not been tested inside Hyva Checkout."
+        "hyva-themes/magento2-hyva-checkout": "This package's checkout layout adds the comment fields to the block hyva.checkout.payment.method.list, if the checkout has one. The checkout fields have not been tested inside Hyva Checkout."
     }
 }

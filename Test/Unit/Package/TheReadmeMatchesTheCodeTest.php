@@ -111,6 +111,13 @@ class TheReadmeMatchesTheCodeTest extends TestCase
             self::assertStringContainsString($sentence, $section[1], "the section $heading of README.md does not say it");
         }
 
+        // Which block that is comes from the layout; that a checkout has it is not for this package to say.
+        self::assertStringContainsString(
+            'In a checkout without that block no fields appear, and Magento shows no error.',
+            self::read('README.md')
+        );
+        self::assertSame(2, substr_count(self::read('README.md'), 'list`, if the checkout has one.'));
+
         $suggest = (array) self::composer()['suggest'];
         self::assertStringContainsString(
             'have not been tested inside Hyva Checkout',

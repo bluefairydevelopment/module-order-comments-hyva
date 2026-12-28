@@ -8,8 +8,12 @@ declare(strict_types=1);
 
 namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 
+use BlueFairy\OrderComments\Model\Config\ConfigProvider;
+use BlueFairy\OrderComments\Model\Quote\CurrentComment;
 use DOMDocument;
 use DOMXPath;
+use Hyva\Theme\ViewModel\HyvaCsp;
+use LogicException;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Escaper;
 use Magento\Framework\ObjectManagerInterface;
@@ -34,10 +38,11 @@ trait RendersTheTemplates
 
     /**
      * @param string $template cart or checkout
-     * @param array<string, mixed> $settings overrides of a store with both fields switched on
+     * @param array<string, mixed>|null $settings overrides of a store with both fields switched on; null is a layout
+     *     without view_model
      * @param array{string, string}|null $stored dropdown and text of the cart; null is a layout without comment_values
      */
-    private function render(string $template, array $settings = [], ?array $stored = ['', '']): string
+    private function render(string $template, ?array $settings = [], ?array $stored = ['', '']): string
     {
         $path = dirname(__DIR__, 3) . '/view/frontend/templates/' . $template . '/order-comment.phtml';
         self::assertFileExists($path, 'the template moved - this test is measuring nothing');
@@ -79,8 +84,18 @@ trait RendersTheTemplates
         include $path;
     }
 
+    /** A stand-in has only what the installed class has, or a test passes on a page that fails. */
+    private static function demand(string $class, string $method): void
+    {
+        if (!method_exists($class, $method)) {
+            throw new LogicException("{$class}::{$method}() does not exist");
+        }
+    }
+
     private function hyvaCsp(): object
     {
+        self::demand(HyvaCsp::class, 'registerInlineScript');
+
         return new class {
             /** @var int */
             public int $registered = 0;
@@ -101,8 +116,8 @@ trait RendersTheTemplates
 
             public function require(string $class): object
             {
-                if ($class !== \Hyva\Theme\ViewModel\HyvaCsp::class) {
-                    throw new \LogicException('the template asked for ' . $class);
+                if ($class !== HyvaCsp::class) {
+                    throw new LogicException('the template asked for ' . $class);
                 }
 
                 return $this->csp;
@@ -111,43 +126,14 @@ trait RendersTheTemplates
     }
 
     /**
-     * @param array<string, mixed> $settings
+     * @param array<string, mixed>|null $settings
      * @param array{string, string}|null $stored
      */
-    private function block(array $settings, ?array $stored): object
+    private function block(?array $settings, ?array $stored): object
     {
-        $settings += [
-            'isEnabled' => true,
-            'isShowOnCart' => true,
-            'isDropdownEnabled' => true,
-            'isDropdownRequired' => false,
-            'getDropdownLabel' => 'Delivery preference',
-            'getDropdownPlaceholder' => 'Please select...',
-            'getDropdownValues' => [
-                ['value' => 'door', 'label' => 'Leave at the door'],
-                ['value' => 'neighbour', 'label' => 'Leave with a neighbour'],
-            ],
-            'isTextEnabled' => true,
-            'isTextRequired' => false,
-            'getTextLabel' => 'Order instructions',
-            'getCharLimit' => 120,
-        ];
-        $config = new class ($settings) {
-            /** @param array<string, mixed> $settings */
-            public function __construct(private readonly array $settings)
-            {
-            }
-
-            /** @param mixed[] $arguments */
-            public function __call(string $name, array $arguments): mixed
-            {
-                if (!array_key_exists($name, $this->settings)) {
-                    throw new \LogicException('the template asked for the setting ' . $name);
-                }
-
-                return $this->settings[$name];
-            }
-        };
+        $config = $settings === null ? null : $this->settings($settings);
+        self::demand(CurrentComment::class, 'getDropdown');
+        self::demand(CurrentComment::class, 'getText');
         $values = $stored === null ? null : new class (...$stored) {
             public function __construct(private readonly string $dropdown, private readonly string $text)
             {
@@ -182,6 +168,44 @@ trait RendersTheTemplates
         };
     }
 
+    /** @param array<string, mixed> $settings */
+    private function settings(array $settings): object
+    {
+        $settings += [
+            'isEnabled' => true,
+            'isShowOnCart' => true,
+            'isDropdownEnabled' => true,
+            'isDropdownRequired' => false,
+            'getDropdownLabel' => 'Delivery preference',
+            'getDropdownPlaceholder' => 'Please select...',
+            'getDropdownValues' => [
+                ['value' => 'door', 'label' => 'Leave at the door'],
+                ['value' => 'neighbour', 'label' => 'Leave with a neighbour'],
+            ],
+            'isTextEnabled' => true,
+            'isTextRequired' => false,
+            'getTextLabel' => 'Order instructions',
+            'getCharLimit' => 120,
+        ];
+
+        return new class ($settings) {
+            /** @param array<string, mixed> $settings */
+            public function __construct(private readonly array $settings)
+            {
+            }
+
+            /** @param mixed[] $arguments */
+            public function __call(string $name, array $arguments): mixed
+            {
+                if (!method_exists(ConfigProvider::class, $name) || !array_key_exists($name, $this->settings)) {
+                    throw new LogicException('the template asked for ConfigProvider::' . $name . '()');
+                }
+
+                return $this->settings[$name];
+            }
+        };
+    }
+
     private function page(string $html): DOMXPath
     {
         $document = new DOMDocument();
@@ -196,7 +220,10 @@ trait RendersTheTemplates
     /** The text a shopper finds in the text field, or null when there is no such field. */
     private function textIn(DOMXPath $page): ?string
     {
-        return $page->query('//textarea[@name="order_comment_text"]')->item(0)?->textContent;
+        $text = $page->query('//textarea[@name="order_comment_text"]')->item(0)?->textContent;
+
+        // A browser drops one line break after the opening tag. This parser keeps it.
+        return $text === null ? null : (string) preg_replace('/^\n/', '', $text);
     }
 
     /** @return string[] the values of the options that are selected in the page's HTML */

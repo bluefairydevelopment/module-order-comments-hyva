@@ -81,14 +81,36 @@ class StrictCspTemplateTest extends TestCase
         return $scripts;
     }
 
-    /** @return list<array<string, string>> the attributes of each element, without scripts and PHP */
-    private static function elements(string $source): array
+    /** The template without scripts, PHP and comments. */
+    private static function markup(string $source): string
     {
-        $markup = (string) preg_replace(
+        return (string) preg_replace(
             ['#<script\b.*?</script>#is', '#<\?(?:php|=).*?\?>#s', '#<!--.*?-->#s'],
             ['', ' ', ''],
             $source
         );
+    }
+
+    /**
+     * What looks like a directive inside a tag, however it is written. elements() needs whitespace between attributes
+     * and skips an element without it; a browser does not.
+     */
+    private static function countRawDirectives(string $source): int
+    {
+        $count = 0;
+        $markup = (string) preg_replace('/=\s*(?:"[^"]*"|\'[^\']*\')/', '=""', self::markup($source));
+        preg_match_all('/<[a-z][^<>]*>/i', $markup, $tags);
+        foreach ($tags[0] as $tag) {
+            $count += (int) preg_match_all('/(?<![\w:.-])(?:x-|@|:)[a-z][\w:.-]*/i', $tag);
+        }
+
+        return $count;
+    }
+
+    /** @return list<array<string, string>> the attributes of each element, without scripts and PHP */
+    private static function elements(string $source): array
+    {
+        $markup = self::markup($source);
         preg_match_all('#<[a-z][\w-]*((?:\s+' . self::ATTRIBUTE . ')*)\s*/?>#i', $markup, $tags);
         $elements = [];
         foreach ($tags[1] as $attributes) {
@@ -134,6 +156,9 @@ class StrictCspTemplateTest extends TestCase
         }
         if (str_contains($code, '$cleanup')) {
             $found[] = '$cleanup';
+        }
+        if (self::countRawDirectives($source) !== self::countDirectives($source)) {
+            $found[] = 'a directive that this test cannot read';
         }
 
         foreach (self::elements($source) as $element) {
@@ -220,6 +245,7 @@ class StrictCspTemplateTest extends TestCase
             . '<script type="application/json">{"a": 1}</script><script src="/a.js"></script>';
         self::assertSame([], self::violations($clean), 'CONTROL: a clean template was refused');
         self::assertSame(8, self::countDirectives($clean));
+        self::assertSame(8, self::countRawDirectives($clean));
 
         $specimens = [
             'inline script not registered' => $clean . '<script>go();</script>',
@@ -240,6 +266,7 @@ class StrictCspTemplateTest extends TestCase
             '@click="shown = true" is not a name' => $clean . "<b @click='shown = true'></b>",
             ':class="!shown" is not a name' => $clean . '<b :class="!shown"></b>',
             'x-text="" is not a name' => $clean . '<b x-text="<?= $name ?>"></b>',
+            'a directive that this test cannot read' => $clean . '<b class="a"@click="x = 1"></b>',
             'x-for="row in rows()" is not a name' => $clean . '<template x-for="row in rows()"></template>',
         ];
         foreach ($specimens as $violation => $source) {

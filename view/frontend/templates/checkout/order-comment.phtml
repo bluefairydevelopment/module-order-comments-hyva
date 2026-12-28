@@ -13,8 +13,12 @@ declare(strict_types=1);
 
 use Hyva\Theme\ViewModel\HyvaCsp;
 
-/** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel */
+/** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider|null $viewModel */
 $viewModel = $block->getData('view_model');
+// A theme's layout can declare this block again without its arguments. Then there is nothing to show.
+if ($viewModel === null) {
+    return;
+}
 
 /*
  * What the quote already holds. The fields below are rendered with it, because an empty field
@@ -55,7 +59,12 @@ if (!$dropdownEnabled && !$textEnabled) {
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
-$charsLeft = max(0, $charLimit - mb_strlen($currentText));
+// Counted as the browser counts: a line break is one character, and one such as an emoji is two.
+$textLength = intdiv(
+    strlen((string) mb_convert_encoding(str_replace("\r\n", "\n", $currentText), 'UTF-16LE', 'UTF-8')),
+    2
+);
+$charsLeft = max(0, $charLimit - $textLength);
 ?>
 <script>
 (function () {
@@ -93,6 +102,7 @@ $charsLeft = max(0, $charLimit - mb_strlen($currentText));
                         root.dataset.storedText
                     );
                 };
+                // What this module listens for. Without this event the payment does not carry the two values.
                 window.addEventListener('checkout:payment:before-submit', addToPayment);
                 this.countChars();
             },
@@ -155,6 +165,7 @@ $charsLeft = max(0, $charLimit - mb_strlen($currentText));
             </label>
             <div class="control">
                 <?php /* escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&". */ ?>
+                <?php /* The browser drops one line break after the tag. Without this one it would be the shopper's. */ ?>
                 <textarea id="order_comment_text"
                           name="order_comment_text"
                           class="form-textarea"
@@ -162,7 +173,8 @@ $charsLeft = max(0, $charLimit - mb_strlen($currentText));
                           <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
                           <?php if ($charLimit > 0): ?>maxlength="<?= (int) $charLimit ?>"<?php endif; ?>
                           placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"
-                ><?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
+                >
+<?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
                     <span class="order-comment-counter">
                         <span x-text="remainingChars"><?= (int) $charsLeft ?></span>

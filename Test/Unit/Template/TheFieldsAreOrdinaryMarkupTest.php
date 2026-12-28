@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 
+use BlueFairy\OrderComments\Model\Quote\CurrentComment;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -111,12 +112,18 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         self::assertSame(0, $free->query('//textarea[@aria-describedby]')->length, 'there is no counter to point to');
     }
 
-    /** The browser counts a line break as one character, also when the cart holds it as two. */
-    public function testTheCartCounterCountsALineBreakOnce(): void
+    /**
+     * As the length of a text in the browser: a line break is one, also when the cart holds it as two, and an emoji two.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheCounterCountsAsTheBrowserDoes(string $template): void
     {
-        foreach (["Ring\ntwice", "Ring\r\ntwice"] as $text) {
-            $page = $this->page($this->render('cart', ['getCharLimit' => 40], ['', $text]));
-            self::assertSame('30', $page->evaluate('string(//*[@x-text="remainingChars"])'));
+        foreach (["Ring\ntwice" => '30', "Ring\r\ntwice" => '30', "Ring \u{1F381}" => '33', 'Brücke' => '34'] as $text => $left) {
+            $page = $this->page($this->render($template, ['getCharLimit' => 40], ['', $text]));
+            self::assertSame($left, $page->evaluate('string(//*[@x-text="remainingChars"])'), $text);
         }
     }
 
@@ -171,6 +178,7 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         self::assertStringContainsString('<script>', $this->render($template), 'CONTROL: the panel renders when it should');
 
         $empty = [
+            'the layout passes no view_model' => null,
             'the feature is off' => ['isEnabled' => false],
             'both fields are off' => ['isDropdownEnabled' => false, 'isTextEnabled' => false],
             'a dropdown without options, alone' => ['getDropdownValues' => [], 'isTextEnabled' => false],
@@ -193,6 +201,22 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         $html = $this->render($template);
         self::assertSame(1, substr_count($html, '<script'));
         self::assertSame(1, $this->registeredScripts);
+    }
+
+    /** CONTROL: the stand-ins of these tests have no method that the real class does not have. */
+    public function testTheStandInsRefuseAMethodTheRealClassLacks(): void
+    {
+        $settings = $this->block(['getColour' => 'red'], ['', ''])->getData('view_model');
+        self::assertTrue($settings->isEnabled());
+        try {
+            $settings->getColour();
+            self::fail('CONTROL: the settings answered a method ConfigProvider does not have');
+        } catch (\LogicException $exception) {
+            self::assertStringContainsString('ConfigProvider::getColour()', $exception->getMessage());
+        }
+
+        $this->expectException(\LogicException::class);
+        self::demand(CurrentComment::class, 'getColour');
     }
 
     /** With a field switched off, the payment still carries what the cart holds for it. */

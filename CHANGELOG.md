@@ -17,14 +17,17 @@
 - Cart page: the messages no longer move the cart up and down.
 - Cart page: the counter is announced with the text field, required fields are marked with an asterisk, and the counter and the messages have more contrast.
 - The classes of the templates are now also found by Hyvä themes built with Tailwind CSS 3. Rebuild the theme's CSS after the update.
-- The cart block is marked as not cacheable, so that a shopper's comment can never be kept in the full page cache.
+- The counter no longer jumps when the page has loaded and the comment has an emoji or a line break in it.
+- A line break at the start of a comment is no longer lost.
+- A theme that declares one of the two blocks again without its arguments no longer breaks the page. It shows no fields.
+- The cart block and the checkout block are marked as not cacheable, so that a shopper's comment can never be kept in the full page cache.
 - A dropdown that is switched on and has no options no longer shows an empty panel.
 
 ### Changed
 - Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.
 - Cart page: only the fields the shopper changed are sent with a save. The cart keeps its value for the others, also for a field that is switched off.
 - The functions `blueFairyOrderComment()` and `blueFairyCartOrderComment()` are no longer global. The Alpine components have the same names, `x-data="blueFairyOrderComment"` and `x-data="blueFairyCartOrderComment"`. A theme that overrides one of the two templates keeps its own copy, which needs the same changes to work under a strict policy.
-- The README and `composer.json` say that the checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them.
+- The README and `composer.json` say that the checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them. The README also says what a checkout must have for the fields to appear.
 - The package no longer contains the repository's `.gitignore`.
 
 ### Tests

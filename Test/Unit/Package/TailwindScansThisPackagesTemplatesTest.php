@@ -148,21 +148,41 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
     {
         $file = self::packageRoot() . '/view/frontend/tailwind/tailwind.config.js';
         self::assertFileExists($file);
-        $config = self::directives((string) file_get_contents($file));
-        self::assertSame(
-            1,
-            preg_match('/module\.exports\s*=\s*\{\s*content:\s*\[([^\]]+)\]/', $config, $content),
-            'tailwind.config.js exports no content list'
-        );
-        preg_match_all('/[\'"]([^\'"]+)[\'"]/', $content[1], $globs);
+        $globs = self::contentList((string) file_get_contents($file));
+        self::assertNotSame([], $globs, 'tailwind.config.js exports no content list');
 
         foreach (self::shippedTemplates() as $template) {
             self::assertNotSame(
                 [],
-                array_filter($globs[1], static fn (string $glob): bool => self::reaches($glob, $template)),
+                array_filter($globs, static fn (string $glob): bool => self::reaches($glob, $template)),
                 basename(dirname($template)) . '/' . basename($template) . ' is not in the content list'
             );
         }
+
+        // CONTROL: a line that is commented out, in either way, is not in the list.
+        self::assertSame(
+            ['../b.phtml'],
+            self::contentList(
+                "module.exports = {\n// it's here\ncontent: [\n// '../a.phtml',\n'../b.phtml', /* '../c.phtml' */\n]\n};"
+            )
+        );
+        self::assertSame([], self::contentList("// module.exports = { content: ['../a.phtml'] };"));
+    }
+
+    /** @return list<string> the content list of a tailwind.config.js, without its comments */
+    private static function contentList(string $script): array
+    {
+        $code = (string) preg_replace(
+            '~(?:"[^"\n]*"|\'[^\'\n]*\')(*SKIP)(*FAIL)|/\*[\s\S]*?\*/|//[^\n]*~',
+            '',
+            $script
+        );
+        if (preg_match('/module\.exports\s*=\s*\{\s*content:\s*\[([^\]]+)\]/', $code, $content) !== 1) {
+            return [];
+        }
+        preg_match_all('/[\'"]([^\'"]+)[\'"]/', $content[1], $globs);
+
+        return $globs[1];
     }
 
     /**

@@ -246,7 +246,7 @@ test('9 a text typed while the cart updates itself is kept @M2MAP-887', async ({
 test('10 a comment with line breaks comes back whole at the limit @M2MAP-887', async ({ page }, testInfo) => {
     const problems = await watch(page);
     const fields = await cartOf(page, testInfo);
-    const lines = 'Ring twice.\nThen wait.\n\n';
+    const lines = '\nRing twice.\nThen wait.\n\n';
     const text = lines + 'x'.repeat(119 - lines.length) + '.';
     await fields.text.fill(text);
     await expect(fields.counter).toHaveText('0 characters remaining');

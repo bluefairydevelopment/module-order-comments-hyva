@@ -94,6 +94,20 @@ class AlpineStateSeedingTest extends TestCase
     }
 
     /**
+     * A browser drops one line break after the opening tag, and it must not be the shopper's.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testALineBreakAtTheStartIsKept(string $template): void
+    {
+        foreach (["\nRing twice.", "\n\nRing twice."] as $typed) {
+            self::assertSame($typed, $this->textIn($this->page($this->render($template, [], ['', $typed]))));
+        }
+    }
+
+    /**
      * CONTROL: with nothing stored, and with a layout that passes no comment_values, nothing is shown.
      *
      * @dataProvider bothTemplates
@@ -140,11 +154,16 @@ class AlpineStateSeedingTest extends TestCase
         );
     }
 
-    /** The cart panel holds one shopper's comment, so no page with it may go into the full page cache. */
-    public function testTheCartBlockIsNotCacheable(): void
+    /**
+     * The panel holds one shopper's comment, so no page with it may go into the full page cache.
+     *
+     * @dataProvider layoutProvider
+     * @param string $layout
+     */
+    #[DataProvider('layoutProvider')]
+    public function testTheBlockIsNotCacheable(string $layout): void
     {
-        $layout = simplexml_load_file(self::layoutProvider()['cart'][0]);
-        $blocks = $layout->xpath('//block[@name="bluefairy.ordercomments.cart"]');
+        $blocks = simplexml_load_file($layout)->xpath('//block[starts-with(@name, "bluefairy.ordercomments.")]');
 
         self::assertCount(1, $blocks);
         self::assertSame('false', (string) $blocks[0]['cacheable']);
