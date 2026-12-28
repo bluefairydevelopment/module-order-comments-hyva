@@ -206,6 +206,9 @@ $saveError = (string) __('Could not save. Please try again.');
             field.value = rendered;
         }
         if (!unsaved.has(name)) {
+            if (field.value !== values[name]) {
+                forgetCut(name);
+            }
             values[name] = field.value;
         }
         remember(name, rendered);
@@ -307,6 +310,13 @@ $saveError = (string) __('Could not save. Please try again.');
         if (field) {
             field.value = stored;
             panel.countChars();
+        }
+    }
+
+    // The field has another value of the store now, so the message is no longer about what is in it.
+    function forgetCut(name) {
+        if (cut.delete(name) && cut.size === 0 && status === 'cut') {
+            status = '';
         }
     }
 
@@ -465,7 +475,7 @@ $saveError = (string) __('Could not save. Please try again.');
         </div>
     <?php endif; ?>
 
-    <?php /* The space at the end is always there and keeps the height of the line, so no message moves the cart. */ ?>
+    <?php /* The space at the end is always there and keeps the height of one line. Only a message that needs a second line, on a narrow screen, moves the cart. */ ?>
     <div class="flex justify-between mt-1" aria-live="polite">
         <span x-show="saving" x-cloak class="text-xs text-gray-600"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
         <span x-show="saved" x-cloak class="text-xs text-green-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>

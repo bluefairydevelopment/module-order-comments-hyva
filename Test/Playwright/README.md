@@ -26,12 +26,15 @@ Magento's permissive one. Each of the two with the full page and block caches of
 1. They show the comment of the cart, and the count follows the typing.
 2. The payment gets what the shopper entered.
 3. A field the shopper cleared is sent as empty, and one they left alone is not sent.
+4. A comment that the cart page saves only after these fields were made is on the order. The order is placed through
+   Magento's REST API, with the payment the fields made.
+5. An order without a required comment is refused, in the same way.
 
 **What was entered and what the order has**, `specs/order.spec.js`, on the cart page of the theme and in Luma's checkout,
 which a Hyvä theme without a checkout of its own hands the shopper to:
 
 1. A text that looks like HTML is cut by the store: the shopper sees what is left and a message, and the same text after
-   a reload.
+   a reload. "I <3 you" is kept whole.
 2. An option the merchant has removed meanwhile: the shopper sees no choice and the message.
 3. A comment that is saved only after the checkout page was made is on the order. The save waits in the store, and the
    test sees that the page was made without the comment.
@@ -46,8 +49,8 @@ Each of the tests in the first two files ends with: no error in the browser's co
 
 **Luma**, `specs/luma.spec.js`: a Luma cart has the fields of the base module and not these.
 
-That is 17 tests in each of the four Hyvä themes and 1 in Luma, and the 5 with orders in the two Hyvä themes without
-the caches and in Luma: 84.
+That is 19 tests in each of the four Hyvä themes and 1 in Luma, and the 5 with orders in the two Hyvä themes without
+the caches and in Luma: 92.
 
 ## The checkout fields are not tested inside Hyvä Checkout
 
@@ -82,7 +85,7 @@ would get, runs the tests, copies the record back and drops the store. The recor
 `summary.txt`, `report/` (Playwright's report and `results.json`), `screenshots/` (`<spec>-<step>-<theme>.png`) and
 `log.txt`.
 
-The exit status is 0 only when all 84 tests ran, passed and have a picture, and the store is gone again. A new test
+The exit status is 0 only when all 92 tests ran, passed and have a picture, and the store is gone again. A new test
 changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
 the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
 Look at the pictures. A test sees that a text is there, not that it is readable. The store has the stylesheet Hyvä
@@ -96,7 +99,7 @@ The product and the comments are made up, and the copy has Magento's mail switch
 | :--- | :--- | :--- |
 | `--break old-templates` | The templates from before they were written for a strict policy | Strict: all but the planted one, at "the comment fields are on the page". Permissive: all but the planted one, because the script throws an error on every page |
 | `--break unregistered` | The scripts are not registered with Hyvä | Strict: all but the planted one, at "the script of the comment fields has started". Permissive: none |
-| `--break unasked` | The templates from before they asked what the store had kept. Needs the `--base` of a green run | Both: `order` 1 and 2 at "the shopper is told that a part was not kept", and `checkout` 3 at "only the changed field is sent" |
+| `--break unasked` | The templates from before they asked what the store had kept. Needs the `--base` of a green run | Both: `order` 1 and 2 at "the shopper is told that a part was not kept", and `checkout` 2 at "the store is told of the fields", 3 at "only the changed field is sent" and 4 at "the order has the late comment" |
 
 The first two leave out the tests with orders. A break runs in `hyva-strict` and `hyva-permissive`. The exit status is 0 only when exactly these tests failed.
 `summary.txt` then says `BREAK CAUGHT`, and names the failed tests under the totals. Anything else is not 0.

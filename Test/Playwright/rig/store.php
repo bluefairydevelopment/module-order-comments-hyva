@@ -9,7 +9,7 @@
  *   prepare   general settings and a made-up product
  *   theme     give the store view "default" the theme of the walkthrough
  *   settings  save these settings, as path => value, for the whole store
- *   order     the order comment of the order with this number
+ *   order     the order comment of the order with this number or id
  *
  * Only for a throwaway copy: the database must be named shot_*. Any failure ends with exit status 255.
  */
@@ -143,9 +143,12 @@ if ($command === 'prepare') {
                 $resource->getTableName('sales_order'),
                 ['option' => 'bfd_order_comment_dropdown', 'text' => 'bfd_order_comment_text']
             )
-            ->where('increment_id = ?', (string) $data['number'])
+            ->where(
+                isset($data['id']) ? 'entity_id = ?' : 'increment_id = ?',
+                (string) ($data['id'] ?? $data['number'])
+            )
             ->where('store_id = ?', (int) $stores->getStore('default')->getId())
-    ) ?: throw new RuntimeException("There is no order {$data['number']}");
+    ) ?: throw new RuntimeException('There is no such order: ' . $text);
 } elseif ($command === 'settings') {
     $save($data);
     $answer = ['settings' => count($data)];

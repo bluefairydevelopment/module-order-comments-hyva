@@ -549,6 +549,39 @@ test('cart: a text the store cut takes the place of what was typed, and the shop
     assert.equal(page.field(TEXT).value, 'Deliver before 5pm');
 });
 
+test('cart: a "<" the store kept is nothing to tell the shopper about', async () => {
+    const page = cart();
+
+    page.type('I <3 you');
+    page.component.onFieldLeft();
+    page.requests[0].answer({ success: true, [TEXT]: 'I <3 you' });
+    await settle();
+    assert.equal(page.status(), 'saved');
+    assert.equal(page.field(TEXT).value, 'I <3 you');
+});
+
+test('cart: the message that a part was cut goes away when the cart comes with a newer comment', async () => {
+    const page = cart();
+
+    page.type(HTML_TEXT);
+    page.component.onFieldLeft();
+    page.requests[0].answer({ success: true, [TEXT]: 'Deliver ' });
+    await settle();
+    page.replace({ [DROPDOWN]: ['door'], [TEXT]: ['Deliver ', 120] });
+    assert.equal(page.status(), 'cut', 'the other field is newer');
+    page.replace({ [DROPDOWN]: ['door'], [TEXT]: ['From the other tab.', 120] });
+    assert.equal(page.field(TEXT).value, 'From the other tab.');
+    assert.equal(page.status(), '');
+    page.component.onFieldLeft();
+    assert.equal(page.requests.length, 1);
+
+    // Nor does it come back with the next save.
+    page.choose('neighbour');
+    page.requests[1].answer({ success: true, [DROPDOWN]: 'neighbour' });
+    await settle();
+    assert.equal(page.status(), 'saved');
+});
+
 test('cart: an option the store no longer has is not shown as picked, and the shopper is told', async () => {
     const page = open('cart', { [DROPDOWN]: ['neighbour'], [TEXT]: ['Ring twice.', 120] });
 

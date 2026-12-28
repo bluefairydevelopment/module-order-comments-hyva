@@ -8,10 +8,12 @@ declare(strict_types=1);
 
 namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 
+use BlueFairy\OrderComments\Model\Config\ConfigProvider;
 use BlueFairy\OrderComments\Model\Quote\CurrentComment;
-use Magento\Quote\Api\Data\PaymentExtensionInterface;
+use Magento\Quote\Api\Data\PaymentInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
 /**
  * The fields, their labels and limits are in the page's HTML and do not wait for a script.
@@ -251,9 +253,22 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
     /** Magento refuses a payment with an attribute that the installed base module does not declare. */
     public function testTheCheckoutPanelSaysWhetherTheBaseModuleKnowsTheAttribute(): void
     {
+        $base = dirname((string) (new ReflectionClass(ConfigProvider::class))->getFileName(), 3);
+        $declared = [];
+        $extensions = simplexml_load_file($base . '/etc/extension_attributes.xml');
+        self::assertNotFalse($extensions);
+        foreach ($extensions->extension_attributes as $extended) {
+            if ((string) $extended['for'] === PaymentInterface::class) {
+                foreach ($extended->attribute as $attribute) {
+                    $declared[] = (string) $attribute['code'];
+                }
+            }
+        }
+        self::assertContains('order_comment_text', $declared, 'the declaration of the base module was not read');
         self::assertSame(
-            method_exists(PaymentExtensionInterface::class, 'getOrderCommentOffered') ? '1' : '',
-            $this->page($this->render('checkout'))->evaluate('string(//*[@x-data]/@data-knows-offered)')
+            in_array('order_comment_offered', $declared, true) ? '1' : '',
+            $this->page($this->render('checkout'))->evaluate('string(//*[@x-data]/@data-knows-offered)'),
+            'the code Magento generated has to be that of the installed base module: run setup:di:compile'
         );
     }
 

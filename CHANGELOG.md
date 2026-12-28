@@ -14,16 +14,15 @@
 - Cart page: when the store says why it refused a comment, for example because the cart has expired, the shopper sees that reason.
 - Cart page: a comment typed while the cart updates itself, for example after a new quantity, no longer disappears.
 - Cart page: a line break counts as one character. A comment with line breaks could lose its end at the character limit, although the page said "Saved".
-- Cart page: the messages no longer move the cart up and down.
+- Cart page: "Saving..." and "Saved" no longer move the cart up and down. A longer message can still do so when it needs a second line, as on a phone.
 - The counter is announced with the text field, and required fields are marked with an asterisk.
 - Cart page: the counter and the messages have more contrast.
 - The classes of the templates are now also found by Hyvä themes built with Tailwind CSS 3. Rebuild the theme's CSS after the update.
 - A theme that declares one of the two blocks again without its arguments no longer breaks the page. It shows no fields.
 - The cart block and the checkout block are marked as not cacheable, so that a shopper's comment can never be kept in the full page cache.
 - A dropdown that is switched on and has no options no longer shows an empty panel.
-
 - Cart page: when the store keeps less than the shopper entered, because it removes what looks like HTML or because an option no longer exists, the field now shows what was kept, with the message "Saved, but part of your comment could not be kept. Please check it." Before, the page said "Saved" beside the old text. This needs a version of Order Comments for Magento 2 that reports what it kept. With an older one the page works as before.
-- Checkout: a comment that is still being saved when the checkout opens is no longer cleared by the empty field there. Only a field the shopper changed at the checkout is sent. One that was cleared is sent as empty, and an empty required field is still reported to the store.
+- Checkout: a comment that is still being saved when the checkout opens is no longer cleared by the empty field there. Only a field the shopper changed at the checkout is sent. One that was cleared is sent as empty. So is an option from the cart that the store no longer offers. One exception: with a version of Order Comments for Magento 2 that does not know the new payment attribute `order_comment_offered`, an empty required field is always sent. It then still clears a comment that was saved too late, and the shopper is asked to fill in the field.
 
 ### Changed
 - Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.

@@ -37,6 +37,30 @@ async function openCheckout(page) {
 /** The text of the order comment that the checkout page was made with. */
 const textItCameWith = (page) => page.evaluate(() => window['checkoutConfig'].bluefairyOrderComments.textValue || '');
 
+/**
+ * Order the cart of this browser with this payment, as a checkout does, but without its page: through Magento's REST
+ * API. Luma's page would add its own order comment fields. Returns the answer of the store.
+ */
+async function orderWith(page, paymentMethod) {
+    const html = await (await page.request.get('/checkout/')).text();
+    const config = JSON.parse(/window\.checkoutConfig = (\{.*\});/.exec(html)?.[1] || '{}');
+    const cart = config.quoteData?.entity_id;
+    expect(cart, 'the checkout names the cart of the guest').toMatch(/^\w{32}$/);
+    const { 'street[0]': street, ...rest } = ADDRESS;
+    const address = { ...rest, street: [street], region: 'Texas', region_code: 'TX', region_id: 57, country_id: 'US' };
+    const post = (what, data) => page.request.post(`/rest/default/V1/guest-carts/${cart}/${what}`, { data });
+    const shipping = await post('shipping-information', {
+        addressInformation: {
+            shipping_address: address,
+            billing_address: address,
+            shipping_carrier_code: 'flatrate',
+            shipping_method_code: 'flatrate'
+        }
+    });
+    expect(shipping.status(), await shipping.text()).toBe(200);
+    return post('payment-information', { email: 'guest@example.com', paymentMethod, billingAddress: address });
+}
+
 /** The address, the shipping and the way to pay. Returns the comment fields, which are beside the last. */
 async function goToPayment(page) {
     const address = page.locator('#checkout-step-shipping');
@@ -88,4 +112,4 @@ async function placeOrder(page) {
     return { thanks, number: String(/Your order # is:\s*(\d+)/.exec(await thanks.innerText())?.[1]) };
 }
 
-module.exports = { openCheckout, textItCameWith, goToPayment, placeOrder };
+module.exports = { openCheckout, textItCameWith, orderWith, goToPayment, placeOrder };

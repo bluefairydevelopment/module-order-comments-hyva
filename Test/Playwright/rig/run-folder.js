@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 
 /** The tests in each Hyvä theme, in Luma, and those of order.spec.js. A new test is counted here too. */
-const HYVA_TESTS = 17;
+const HYVA_TESTS = 19;
 const LUMA_TESTS = 1;
 const ORDER_TESTS = 5;
 /** As in playwright.config.js. */

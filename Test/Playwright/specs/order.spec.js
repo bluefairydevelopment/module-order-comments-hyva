@@ -50,6 +50,9 @@ test('1 a text the store cut is shown as the store has it, with a message @M2MAP
     const again = await openCart(page, testInfo.project.name);
     await expect(again.text).toHaveValue('Deliver ');
     await expect(again.cut).toBeHidden();
+    await write(again, 'I <3 you');
+    await expect(again.saved, 'a "<" that starts no tag is kept').toBeVisible();
+    await expect(again.text).toHaveValue('I <3 you');
     await cartIsClean(page, testInfo, problems);
 });
 
@@ -88,7 +91,7 @@ test('3 a comment that is saved after the checkout was opened is on the order @M
 
     await goToPayment(page);
     const { thanks, number } = await placeOrder(page);
-    expect(commentOfOrder(number), 'the order has the comment').toEqual({ option: '', text: TEXT });
+    expect(commentOfOrder({ number }), 'the order has the comment').toEqual({ option: '', text: TEXT });
     await picture(testInfo, 'ordered-after-a-late-save', thanks);
 });
 
@@ -113,7 +116,7 @@ test('4 a comment that was cleared at the checkout is not on the order @M2MAP-11
     await payment.text.fill('');
     await picture(testInfo, 'cleared-at-checkout', payment.step, payment.text);
     const { number } = await placeOrder(page);
-    expect(commentOfOrder(number), 'the order has no comment').toEqual({ option: '', text: '' });
+    expect(commentOfOrder({ number }), 'the order has no comment').toEqual({ option: '', text: '' });
 });
 
 test('5 a shopper who goes to the checkout right after typing has the comment on the order @M2MAP-1197', async ({
@@ -130,7 +133,7 @@ test('5 a shopper who goes to the checkout right after typing has the comment on
 
     await goToPayment(page);
     const { thanks, number } = await placeOrder(page);
-    expect(commentOfOrder(number), 'the order has the comment').toEqual({ option: '', text: TEXT });
+    expect(commentOfOrder({ number }), 'the order has the comment').toEqual({ option: '', text: TEXT });
     // Not only the save that the typing starts after a while, which can still go out while the next page is made.
     expect(save, 'the comment was sent').toBeGreaterThanOrEqual(0);
     expect(save, 'before the browser asked for the checkout').toBeLessThan(next);

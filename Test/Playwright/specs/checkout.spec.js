@@ -1,6 +1,7 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
-const { configure, useTheme } = require('../lib/store');
+const { configure, useTheme, commentOfOrder, holdSaves } = require('../lib/store');
+const { orderWith } = require('../lib/checkout');
 const {
     CART,
     STAND_IN,
@@ -9,6 +10,7 @@ const {
     fillCart,
     openFields,
     expectValues,
+    write,
     pick,
     typeAndSee,
     picture
@@ -16,8 +18,8 @@ const {
 
 /*
  * The checkout fields on a page of their own (rig/stand-in), which is not Hyvä Checkout. It shows that the fields work
- * under both policies and what they add to a payment when the event is sent. It does not show that Hyvä Checkout sends
- * that event, or what the fields do inside it.
+ * under both policies, what they add to a payment when the event is sent, and what the store does with that payment. It
+ * does not show that Hyvä Checkout sends that event, or what the fields do inside it.
  */
 
 const TEXT = 'Ring twice, please.';
@@ -74,6 +76,11 @@ test('2 the payment gets what is in the fields @M2MAP-887', async ({ page }, tes
         order_comment_dropdown: 'neighbour',
         order_comment_text: 'Ring once.'
     });
+    // A base module that was given with --base has to know this attribute. The newest release may not.
+    if (process.env.UAT_BASE) {
+        const sent = payment.extension_attributes;
+        expect(sent, 'the store is told of the fields').toHaveProperty('order_comment_offered', true);
+    }
     await picture(testInfo, 'paid-with', fields.panel);
     await expectClean(page, problems);
 });
@@ -88,4 +95,48 @@ test('3 a cleared field is sent, and one the shopper left alone is not @M2MAP-11
     expect(sent).toHaveProperty('order_comment_text', '');
     await picture(testInfo, 'paid-without', fields.panel);
     await expectClean(page, problems);
+});
+
+test('4 a comment that is saved after the fields were made is on the order @M2MAP-1197', async ({ page }, testInfo) => {
+    const problems = await watch(page);
+    const theme = testInfo.project.name;
+    await fillCart(page);
+    const cart = await openFields(page, theme, CART);
+    const saves = holdSaves();
+    let payment;
+    try {
+        await write(cart, TEXT);
+        await expect.poll(saves.come, { message: 'the store has the save, and keeps it waiting' }).toBeGreaterThan(0);
+        const fields = await openFields(page, theme, STAND_IN);
+        await expectValues(fields, { option: '', label: 'Please select...', text: '' });
+        payment = await pay(page);
+        expect(saves.ended(), 'no save has ended yet').toBe(0);
+        await picture(testInfo, 'made-before-the-save', fields.panel);
+    } finally {
+        saves.letGo();
+    }
+    await expect.poll(() => saves.come() - saves.ended(), { message: 'every save has ended' }).toBe(0);
+
+    const answer = await orderWith(page, payment);
+    expect(answer.status(), await answer.text()).toBe(200);
+    const comment = commentOfOrder({ id: await answer.json() });
+    expect(comment, 'the order has the late comment').toEqual({ option: '', text: TEXT });
+    await expectClean(page, problems);
+});
+
+test('5 an order without a required comment is refused @M2MAP-1197', async ({ page }, testInfo) => {
+    const problems = await watch(page);
+    try {
+        configure({ 'text/required': '1' });
+        await fillCart(page);
+        const fields = await openFields(page, testInfo.project.name, STAND_IN);
+        await expect(fields.text).toHaveValue('');
+        const answer = await orderWith(page, await pay(page));
+        expect(answer.status(), 'the order is refused').toBe(400);
+        expect(await answer.text()).toContain('Please fill in the required field');
+        await picture(testInfo, 'required-and-empty', fields.panel);
+        await expectClean(page, problems);
+    } finally {
+        configure();
+    }
 });

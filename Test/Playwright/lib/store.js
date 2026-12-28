@@ -55,8 +55,11 @@ function run(args, input = '') {
 const inStore = (command, data) =>
     run([path.join(__dirname, '..', 'rig', 'store.php'), String(process.env.UAT_RIG), command], JSON.stringify(data));
 
-/** The settings of the walkthrough, with these changes. */
+const HOLD = path.join(info.root, 'var', 'walkthrough-hold');
+
+/** The settings of the walkthrough, with these changes. No save is held, also when a test ended while it held one. */
 function configure(changes = {}) {
+    fs.rmSync(HOLD, { force: true });
     const settings = { ...SETTINGS, ...changes };
     inStore(
         'settings',
@@ -65,9 +68,9 @@ function configure(changes = {}) {
     run(['bin/magento', 'cache:clean', 'config']);
 }
 
-/** The order comment of the order with this number: { option, text }, '' for none. */
-function commentOfOrder(number) {
-    const { option, text } = JSON.parse(String(inStore('order', { number }).trim().split('\n').pop()));
+/** The order comment of an order, by its { number } or its { id }: { option, text }, '' for none. */
+function commentOfOrder(order) {
+    const { option, text } = JSON.parse(String(inStore('order', order).trim().split('\n').pop()));
     return { option: option ?? '', text: text ?? '' };
 }
 
@@ -76,15 +79,14 @@ function commentOfOrder(number) {
  * requests are left alone, so this also works for one that the browser sends while it leaves the page.
  */
 function holdSaves() {
-    const hold = path.join(info.root, 'var', 'walkthrough-hold');
     const count = (what) =>
-        fs.existsSync(`${hold}.log`) ? fs.readFileSync(`${hold}.log`, 'utf8').split(what).length - 1 : 0;
-    fs.rmSync(`${hold}.log`, { force: true });
-    fs.writeFileSync(hold, '');
+        fs.existsSync(`${HOLD}.log`) ? fs.readFileSync(`${HOLD}.log`, 'utf8').split(what).length - 1 : 0;
+    fs.rmSync(`${HOLD}.log`, { force: true });
+    fs.writeFileSync(HOLD, '');
     return {
         come: () => count('come'),
         ended: () => count('ended'),
-        letGo: () => fs.rmSync(hold, { force: true })
+        letGo: () => fs.rmSync(HOLD, { force: true })
     };
 }
 

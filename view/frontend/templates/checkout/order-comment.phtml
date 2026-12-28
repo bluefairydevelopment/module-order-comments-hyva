@@ -90,7 +90,8 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
                  * A field is sent when the shopper changed it, also to empty. For any other the cart keeps what it has,
                  * which can have come after this page was made. A field that was sent once is sent every time, so that
                  * the old value can come back. An older base module learns only from an empty value that a required
-                 * field was offered.
+                 * field was offered. That value also clears a comment the cart page saved after this page was made: the
+                 * order is then refused, and the shopper has to enter the comment again.
                  */
                 const isToSend = ({ name, value, required }) =>
                     sent.has(name) ||
