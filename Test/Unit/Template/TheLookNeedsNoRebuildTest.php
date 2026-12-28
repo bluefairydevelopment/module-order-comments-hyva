@@ -68,7 +68,7 @@ class TheLookNeedsNoRebuildTest extends TestCase
             'a store that does not rebuild its CSS has no rule for these'
         );
         // CONTROL: a class nobody has, and one that is only the beginning of another.
-        self::assertFalse(self::hasRuleFor($css, 'p-5'));
+        self::assertFalse(self::hasRuleFor($css, 'no-theme-has-this'));
         self::assertFalse(self::hasRuleFor($css, 'border-gra'));
     }
 
