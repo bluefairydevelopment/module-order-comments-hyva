@@ -62,7 +62,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
  * A page with the template's component on it. `fields` maps the names of the fields that are switched on to
  * [value, limit]. Time stands still until clock.pass() is called, and a request waits until the test answers it.
  */
-function open(template, fields, { dataset = {}, alpineIsRunning = false, restored = {} } = {}) {
+function open(template, fields, { dataset = {}, alpineIsRunning = false, restored = {}, typedEarly } = {}) {
     const listeners = {};
     const requests = [];
     const timers = new Map();
@@ -107,6 +107,7 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false, restore
     }
     const context = vm.createContext({
         window,
+        document: { addEventListener: window.addEventListener },
         Alpine,
         hyva: { getFormKey: () => 'key-of-the-shopper' },
         URLSearchParams,
@@ -145,13 +146,19 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false, restore
     assert.equal(names.length, 1, 'one component expected');
 
     /** Alpine starts the component on a panel with these fields. */
-    function start(shown, options = ['', 'door', 'neighbour'], putBack = {}) {
+    function start(shown, options = ['', 'door', 'neighbour'], putBack = {}, typed = undefined) {
         const component = registered[names[0]]();
         const elements = Object.entries(shown).map(([name, [value, maxLength = -1]]) =>
             fieldWith(name, value, maxLength, options)
         );
 
         elements.filter(({ name }) => name in putBack).forEach((field) => (field.value = putBack[field.name]));
+        if (typed !== undefined) {
+            const target = elements.find(({ name }) => name === TEXT);
+
+            dispatch('beforeinput', { target });
+            target.value = typed;
+        }
 
         component.$root = {
             dataset: { saveUrl: SAVE_URL, saveError: SAVE_ERROR, ...dataset },
@@ -166,7 +173,7 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false, restore
     }
 
     return {
-        ...start(fields, undefined, restored),
+        ...start(fields, undefined, restored, typedEarly),
         name: names[0],
         requests,
         clock,
@@ -326,23 +333,40 @@ test('cart: a save sent on leaving does not block later ones when the page stays
     assert.equal(page.clock.pending(), 1, 'only the timer of the message');
 });
 
-test('cart: what the browser put back into a field is sent when the shopper leaves it', () => {
-    const stored = { [DROPDOWN]: ['door'], [TEXT]: ['Ring\r\nonce.', 120] };
-    const same = open('cart', stored);
+test('cart: the value of the store takes the place of what the browser put back, and nothing is sent', () => {
+    const page = open(
+        'cart',
+        { [DROPDOWN]: ['door'], [TEXT]: ['Ring\r\nonce.', 120] },
+        { restored: { [DROPDOWN]: 'neighbour', [TEXT]: 'Old text.' } }
+    );
+    const without = open('cart', { [DROPDOWN]: [''] }, { restored: { [DROPDOWN]: 'door' } });
 
-    same.component.onFieldLeft();
-    assert.equal(same.requests.length, 0, 'the fields have what the store has');
+    assert.equal(page.field(TEXT).value, 'Ring\nonce.');
+    assert.equal(page.component.remainingChars, 110);
+    assert.equal(page.field(DROPDOWN).value, 'door');
+    assert.equal(without.field(DROPDOWN).value, '');
+    for (const { component, dispatch, clock, requests } of [page, without]) {
+        component.onFieldLeft();
+        clock.pass(800);
+        dispatch('beforeunload');
+        assert.equal(requests.length, 0);
+    }
+});
 
-    const page = open('cart', stored, { restored: { [DROPDOWN]: '', [TEXT]: 'Ring twice.' } });
+test('cart: a text typed before Alpine has started is kept and saved', () => {
+    const page = open('cart', { [TEXT]: ['Ring.', 120] }, { typedEarly: 'Ring twice.' });
 
-    assert.equal(page.requests.length, 0);
-    page.component.onFieldLeft();
     assert.equal(page.field(TEXT).value, 'Ring twice.');
-    assert.deepEqual(page.requests[0].sent, {
-        form_key: 'key-of-the-shopper',
-        [DROPDOWN]: '',
-        [TEXT]: 'Ring twice.'
-    });
+    assert.equal(page.component.remainingChars, 109);
+    page.clock.pass(800);
+    assert.equal(page.requests[0].sent[TEXT], 'Ring twice.');
+
+    // Typed into old text the browser had put back: the store's text wins.
+    const old = open('cart', { [TEXT]: ['Ring.', 120] }, { restored: { [TEXT]: 'Old.' }, typedEarly: 'Old text.' });
+
+    assert.equal(old.field(TEXT).value, 'Ring.');
+    old.dispatch('beforeunload');
+    assert.equal(old.requests.length, 0);
 });
 
 test('cart: a line break is sent as one character', () => {

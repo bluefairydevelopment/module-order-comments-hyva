@@ -127,6 +127,7 @@ $saveError = (string) __('Could not save. Please try again.');
     const known = {};
     const savedAt = {};
     const unsaved = new Set();
+    const typedEarly = new Set();
     let request = null;
     let pauseTimer = null;
     let savedTimer = null;
@@ -152,9 +153,34 @@ $saveError = (string) __('Could not save. Please try again.');
     }
 
     /*
-     * What a new panel shows. A value that is not saved yet stays, and is on its way already. A value saved moments ago
-     * stays when the HTML has one this page knows, because then the HTML is from before the save. In all other cases
-     * the HTML is right, for example after a change in another tab. Nothing is sent for it.
+     * The shopper can type before Alpine has started. Only typing sends beforeinput, not a browser that puts old text
+     * back, and only a change of the store's own text counts.
+     */
+    function noteEarlyTyping({ target }) {
+        if (!panel && target.value === renderedIn(target)) {
+            typedEarly.add(target);
+        }
+    }
+
+    /*
+     * What the first panel shows: the store's value. Old text the browser put back could replace a newer one of another
+     * tab.
+     */
+    function fillFirst(field) {
+        if (typedEarly.has(field)) {
+            enter(field);
+            saveAfter(TYPING_PAUSE);
+        } else {
+            field.value = renderedIn(field);
+        }
+        values[field.name] = field.value;
+        remember(field.name, renderedIn(field));
+    }
+
+    /*
+     * What a later panel shows. A value that is not saved yet stays, and is on its way already. A value saved moments
+     * ago stays when the HTML has one this page knows, because then the HTML is from before the save. In all other
+     * cases the HTML is right, for example after a change in another tab. Nothing is sent for it.
      */
     function fill(field) {
         const { name } = field;
@@ -167,8 +193,6 @@ $saveError = (string) __('Could not save. Please try again.');
                 // The store no longer has this option.
                 field.value = rendered;
             }
-        } else if (field.value !== rendered) {
-            enter(field);
         }
         if (!unsaved.has(name)) {
             values[name] = field.value;
@@ -279,9 +303,11 @@ $saveError = (string) __('Could not save. Please try again.');
             error: false,
             message: '',
             init() {
+                const isFirst = !panel;
+
                 panel = this;
                 root = this.$root;
-                root.querySelectorAll('select, textarea').forEach(fill);
+                root.querySelectorAll('select, textarea').forEach(isFirst ? fillFirst : fill);
                 this.countChars();
                 updatePanel();
             },
@@ -331,6 +357,7 @@ $saveError = (string) __('Could not save. Please try again.');
     if (window.Alpine) {
         register();
     } else {
+        document.addEventListener('beforeinput', noteEarlyTyping);
         window.addEventListener('alpine:init', register, { once: true });
     }
 })();
