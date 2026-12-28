@@ -14,9 +14,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * The fields must be rendered with what the quote holds, never empty.
  *
- * WHAT IT IS GUARDING. A field that always rendered empty, however much the quote held, would
- * DELETE a comment entered on the cart page the moment the payment step opens, because an empty
- * field means "the shopper cleared this".
+ * WHAT IT IS GUARDING. A field that always rendered empty, however much the quote held, would tell
+ * the shopper that there is no comment, and at checkout it would be sent as one that was cleared.
  *
  * The templates are run here, so this reads the page as the browser gets it, before any script.
  */

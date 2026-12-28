@@ -12,9 +12,12 @@
 const fs = require('fs');
 const path = require('path');
 
-/** The tests of the walkthrough in each Hyvä theme, and in Luma. A new test is counted here too. */
-const HYVA_TESTS = 16;
+/** The tests in each Hyvä theme, in Luma, and those of order.spec.js. A new test is counted here too. */
+const HYVA_TESTS = 17;
 const LUMA_TESTS = 1;
+const ORDER_TESTS = 5;
+/** As in playwright.config.js. */
+const hasOrders = (theme) => theme === 'luma' || (!theme.endsWith('-cached') && process.env.UAT_ORDERS !== '0');
 /** What lib/shopper.js calls the pictures it attaches: this, and the step. */
 const PICTURE = 'step ';
 
@@ -78,7 +81,7 @@ if (Object.keys(themes).length === 0) {
     gaps.push('no theme was tested');
 }
 for (const [name, { total }] of Object.entries(themes)) {
-    const expected = name === 'luma' ? LUMA_TESTS : HYVA_TESTS;
+    const expected = (name === 'luma' ? LUMA_TESTS : HYVA_TESTS) + (hasOrders(name) ? ORDER_TESTS : 0);
     if (total !== expected) {
         gaps.push(`${name}: ${total} tests, and not ${expected}`);
     }

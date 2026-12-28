@@ -34,7 +34,7 @@ class StrictCspTemplateTest extends TestCase
 {
     /** Every template, with the inline scripts and Alpine directives it has. A new one is counted here. */
     private const EXPECTED = [
-        'frontend/templates/cart/order-comment.phtml' => ['scripts' => 1, 'directives' => 13],
+        'frontend/templates/cart/order-comment.phtml' => ['scripts' => 1, 'directives' => 15],
         'frontend/templates/checkout/order-comment.phtml' => ['scripts' => 1, 'directives' => 3],
     ];
 
@@ -228,7 +228,7 @@ class StrictCspTemplateTest extends TestCase
             }
         }
 
-        self::assertSame(16, $directives, 'directives examined, over ' . count(self::EXPECTED) . ' templates');
+        self::assertSame(18, $directives, 'directives examined, over ' . count(self::EXPECTED) . ' templates');
         self::assertSame([], $found);
     }
 

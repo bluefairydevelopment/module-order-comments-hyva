@@ -68,6 +68,7 @@ function fieldsOn(page) {
         counter: panel.getByText('characters remaining'),
         saving: saying('Saving...'),
         saved: saying('Saved'),
+        cut: saying('Saved, but part of your comment could not be kept. Please check it.'),
         failed: saying('Could not save. Please try again.')
     };
 }
@@ -96,6 +97,20 @@ async function fieldsAreReady(page, theme, field = 'text') {
     // Hyvä takes Alpine's CSP build when the policy refuses eval.
     await expect(page.locator('script[src*="alpine3-csp"]')).toHaveCount(isStrict(theme) ? 1 : 0);
     // Hyvä reads the shopper's own data after the page has loaded.
+    await page.waitForLoadState('networkidle');
+    return fields;
+}
+
+/** Open the cart page, in Luma too, and wait until the script of the fields has started. */
+async function openCart(page, theme) {
+    if (theme !== 'luma') {
+        return openFields(page, theme, CART);
+    }
+    await page.goto(CART);
+    const fields = await fieldsAreShown(page);
+    const hasStarted = () =>
+        fields.text.evaluate((field) => Boolean(window['jQuery']?._data(field, 'events')?.input));
+    await expect.poll(hasStarted, { message: 'the script of the comment fields has started' }).toBe(true);
     await page.waitForLoadState('networkidle');
     return fields;
 }
@@ -217,6 +232,7 @@ module.exports = {
     fillCart,
     fieldsOn,
     openFields,
+    openCart,
     fieldsAreShown,
     fieldsAreReady,
     expectValues,

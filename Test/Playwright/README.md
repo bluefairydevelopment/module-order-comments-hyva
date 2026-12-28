@@ -24,14 +24,30 @@ Magento's permissive one. Each of the two with the full page and block caches of
 **The checkout fields**, `specs/checkout.spec.js`, on a page of their own (see below):
 
 1. They show the comment of the cart, and the count follows the typing.
-2. The payment gets what is in the fields.
+2. The payment gets what the shopper entered.
+3. A field the shopper cleared is sent as empty, and one they left alone is not sent.
 
-Each of these ends with: no error in the browser's console, no refused script, no answer that is an error.
+**What was entered and what the order has**, `specs/order.spec.js`, on the cart page of the theme and in Luma's checkout,
+which a Hyvä theme without a checkout of its own hands the shopper to:
+
+1. A text that looks like HTML is cut by the store: the shopper sees what is left and a message, and the same text after
+   a reload.
+2. An option the merchant has removed meanwhile: the shopper sees no choice and the message.
+3. A comment that is saved only after the checkout page was made is on the order. The save waits in the store, and the
+   test sees that the page was made without the comment.
+4. A comment cleared at the checkout is not on the order.
+5. A shopper who goes to the checkout right after typing has the comment on the order.
+
+These five need a base module that answers a save with what it kept, and that sends only changed fields from its
+checkout: see `--base`.
+
+Each of the tests in the first two files ends with: no error in the browser's console, no refused script, no answer that is an error.
 `specs/watching.spec.js` plants an inline script and an error, and shows that both would have been noticed.
 
 **Luma**, `specs/luma.spec.js`: a Luma cart has the fields of the base module and not these.
 
-That is 16 tests in each of the four Hyvä themes and 1 in Luma: 65.
+That is 17 tests in each of the four Hyvä themes and 1 in Luma, and the 5 with orders in the two Hyvä themes without
+the caches and in Luma: 84.
 
 ## The checkout fields are not tested inside Hyvä Checkout
 
@@ -52,14 +68,21 @@ RIG_HOME=/path/to/magento-rig E2E_RUNS=/path/to/run-folders bash Test/Playwright
 
 `--install` names the install that is copied: 249 (the default) or 248. It must have the rig's Hyvä store views, `hyva`
 and `hyvans`, and run in developer mode: only then does Magento say whether a page came from its cache. The base module
-is the newest release its repositories offer; `summary.txt` names its version.
+is the newest release its repositories offer, or the pushed commit of a checkout of its repository:
+
+```
+bash Test/Playwright/rig/walk.sh --base /path/to/module-order-comments
+```
+
+`summary.txt` names its version, and the commit. The rig needs the deploy key of that repository, because it is private.
+`installed.txt` lists what was added to the store, with the one security advisory that is allowed there and why.
 
 The command fetches the commit on the rig, copies the install to a throwaway store, installs the package a merchant
 would get, runs the tests, copies the record back and drops the store. The record is in `$E2E_RUNS/<UTC>-<commit>/`:
 `summary.txt`, `report/` (Playwright's report and `results.json`), `screenshots/` (`<spec>-<step>-<theme>.png`) and
 `log.txt`.
 
-The exit status is 0 only when all 65 tests ran, passed and have a picture, and the store is gone again. A new test
+The exit status is 0 only when all 84 tests ran, passed and have a picture, and the store is gone again. A new test
 changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
 the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
 Look at the pictures. A test sees that a text is there, not that it is readable. The store has the stylesheet Hyvä
@@ -73,8 +96,9 @@ The product and the comments are made up, and the copy has Magento's mail switch
 | :--- | :--- | :--- |
 | `--break old-templates` | The templates from before they were written for a strict policy | Strict: all but the planted one, at "the comment fields are on the page". Permissive: all but the planted one, because the script throws an error on every page |
 | `--break unregistered` | The scripts are not registered with Hyvä | Strict: all but the planted one, at "the script of the comment fields has started". Permissive: none |
+| `--break unasked` | The templates from before they asked what the store had kept. Needs the `--base` of a green run | Both: `order` 1 and 2 at "the shopper is told that a part was not kept", and `checkout` 3 at "only the changed field is sent" |
 
-A break runs in `hyva-strict` and `hyva-permissive`. The exit status is 0 only when exactly these tests failed.
+The first two leave out the tests with orders. A break runs in `hyva-strict` and `hyva-permissive`. The exit status is 0 only when exactly these tests failed.
 `summary.txt` then says `BREAK CAUGHT`, and names the failed tests under the totals. Anything else is not 0.
 
 ## What it makes on the rig

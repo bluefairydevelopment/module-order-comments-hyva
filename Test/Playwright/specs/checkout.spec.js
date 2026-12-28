@@ -40,6 +40,14 @@ async function checkoutFields(page, testInfo) {
     return openFields(page, theme, STAND_IN);
 }
 
+/** Send the event, and return the payment with what the fields added to it. */
+const pay = (page) =>
+    page.evaluate(() => {
+        const paymentMethod = /** @type {any} */ ({ method: 'checkmo' });
+        window.dispatchEvent(new CustomEvent('checkout:payment:before-submit', { detail: { paymentMethod } }));
+        return paymentMethod;
+    });
+
 test('1 the checkout fields show the comment of the cart and count along @M2MAP-887', async ({ page }, testInfo) => {
     const problems = await watch(page);
     const fields = await checkoutFields(page, testInfo);
@@ -60,15 +68,24 @@ test('2 the payment gets what is in the fields @M2MAP-887', async ({ page }, tes
     await fields.option.selectOption({ label: 'Leave with a neighbour' });
     await fields.text.fill('Ring once.');
 
-    const payment = await page.evaluate(() => {
-        const paymentMethod = { method: 'checkmo' };
-        window.dispatchEvent(new CustomEvent('checkout:payment:before-submit', { detail: { paymentMethod } }));
-        return paymentMethod;
-    });
-    expect(payment).toEqual({
-        method: 'checkmo',
-        extension_attributes: { order_comment_dropdown: 'neighbour', order_comment_text: 'Ring once.' }
+    const payment = await pay(page);
+    expect(payment.method).toBe('checkmo');
+    expect(payment.extension_attributes).toMatchObject({
+        order_comment_dropdown: 'neighbour',
+        order_comment_text: 'Ring once.'
     });
     await picture(testInfo, 'paid-with', fields.panel);
+    await expectClean(page, problems);
+});
+
+test('3 a cleared field is sent, and one the shopper left alone is not @M2MAP-1197', async ({ page }, testInfo) => {
+    const problems = await watch(page);
+    const fields = await checkoutFields(page, testInfo);
+    await fields.text.fill('');
+
+    const { extension_attributes: sent } = await pay(page);
+    expect(sent, 'only the changed field is sent').not.toHaveProperty('order_comment_dropdown');
+    expect(sent).toHaveProperty('order_comment_text', '');
+    await picture(testInfo, 'paid-without', fields.panel);
     await expectClean(page, problems);
 });

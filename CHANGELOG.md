@@ -22,6 +22,9 @@
 - The cart block and the checkout block are marked as not cacheable, so that a shopper's comment can never be kept in the full page cache.
 - A dropdown that is switched on and has no options no longer shows an empty panel.
 
+- Cart page: when the store keeps less than the shopper entered, because it removes what looks like HTML or because an option no longer exists, the field now shows what was kept, with the message "Saved, but part of your comment could not be kept. Please check it." Before, the page said "Saved" beside the old text. This needs a version of Order Comments for Magento 2 that reports what it kept. With an older one the page works as before.
+- Checkout: a comment that is still being saved when the checkout opens is no longer cleared by the empty field there. Only a field the shopper changed at the checkout is sent. One that was cleared is sent as empty, and an empty required field is still reported to the store.
+
 ### Changed
 - Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.
 - Cart page: only the fields the shopper changed are sent with a save. The cart keeps its value for the others, also for a field that is switched off.

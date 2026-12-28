@@ -9,6 +9,7 @@
  *   prepare   general settings and a made-up product
  *   theme     give the store view "default" the theme of the walkthrough
  *   settings  save these settings, as path => value, for the whole store
+ *   order     the order comment of the order with this number
  *
  * Only for a throwaway copy: the database must be named shot_*. Any failure ends with exit status 255.
  */
@@ -34,8 +35,8 @@ const PRODUCT = ['sku' => 'walkthrough-mug', 'name' => 'Walkthrough mug'];
 
 $file    = (string) ($argv[1] ?? '');
 $command = (string) ($argv[2] ?? '');
-if (!is_file($file) || !in_array($command, ['prepare', 'theme', 'settings'], true)) {
-    throw new RuntimeException('Usage: php store.php <rig.json> prepare|theme|settings');
+if (!is_file($file) || !in_array($command, ['prepare', 'theme', 'settings', 'order'], true)) {
+    throw new RuntimeException('Usage: php store.php <rig.json> prepare|theme|settings|order');
 }
 $rig  = json_decode((string) file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
 $text = trim((string) stream_get_contents(STDIN));
@@ -88,6 +89,17 @@ if ($command === 'prepare') {
         'checkout/cart/redirect_to_cart' => '0',
         'contact/contact/enabled'        => '1',
         'system/smtp/disable'            => '1',
+        // What a guest needs to place an order. With two ways to pay, none is chosen beforehand.
+        'checkout/options/guest_checkout'           => '1',
+        'checkout/options/onepage_checkout_enabled' => '1',
+        'sales/minimum_order/active'                => '0',
+        'carriers/flatrate/active'                  => '1',
+        'carriers/flatrate/type'                    => 'I',
+        'carriers/flatrate/price'                   => '5',
+        'payment/checkmo/active'                    => '1',
+        'payment/banktransfer/active'               => '1',
+        // The checkout is Luma's in every theme, and its Knockout needs eval. That one page gets it.
+        'csp/policies/storefront_checkout_index_index/scripts/eval' => '1',
     ]);
     $product = $objects->get(ProductInterfaceFactory::class)->create();
     $product->setSku(PRODUCT['sku'])
@@ -124,6 +136,16 @@ if ($command === 'prepare') {
             ]
         ),
     ];
+} elseif ($command === 'order') {
+    $answer = $connection->fetchRow(
+        $connection->select()
+            ->from(
+                $resource->getTableName('sales_order'),
+                ['option' => 'bfd_order_comment_dropdown', 'text' => 'bfd_order_comment_text']
+            )
+            ->where('increment_id = ?', (string) $data['number'])
+            ->where('store_id = ?', (int) $stores->getStore('default')->getId())
+    ) ?: throw new RuntimeException("There is no order {$data['number']}");
 } elseif ($command === 'settings') {
     $save($data);
     $answer = ['settings' => count($data)];

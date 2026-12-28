@@ -11,7 +11,7 @@ for (const name of ['UAT_RIG', 'E2E_RUN_DIR', 'UAT_THEMES']) {
         throw new Error(`${name} is not set. Start the walkthrough with rig/walk.sh (README.md).`);
     }
 }
-const { info, THEMES } = require('./lib/store');
+const { info, THEMES, CACHED } = require('./lib/store');
 const runDir = path.resolve(String(process.env.E2E_RUN_DIR));
 
 const themes = String(process.env.UAT_THEMES).split(',');
@@ -19,7 +19,12 @@ const projects = themes.map((name) => {
     if (!THEMES[name]) {
         throw new Error(`Unknown theme ${name}`);
     }
-    return name === 'luma' ? { name, testMatch: /luma\.spec\.js$/ } : { name, testIgnore: /luma\.spec\.js$/ };
+    if (name === 'luma') {
+        return { name, testMatch: /(luma|order)\.spec\.js$/ };
+    }
+    // The orders are placed once in each policy, and not again with the caches on.
+    const hasOrders = !name.endsWith(CACHED) && process.env.UAT_ORDERS !== '0';
+    return { name, testIgnore: hasOrders ? /luma\.spec\.js$/ : /(luma|order)\.spec\.js$/ };
 });
 
 module.exports = defineConfig({

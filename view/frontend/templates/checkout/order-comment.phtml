@@ -12,6 +12,7 @@
 declare(strict_types=1);
 
 use Hyva\Theme\ViewModel\HyvaCsp;
+use Magento\Quote\Api\Data\PaymentExtensionInterface;
 
 /** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider|null $viewModel */
 $viewModel = $block->getData('view_model');
@@ -21,9 +22,8 @@ if ($viewModel === null) {
 }
 
 /*
- * What the quote already holds. The fields below are rendered with it, because an empty field
- * means "the shopper cleared it" to the server - so a field that renders empty while a value is
- * stored deletes that value.
+ * What the quote already holds. The fields below are rendered with it: an empty field beside a
+ * stored comment would tell the shopper that there is none.
  */
 /**
  * NULL-SAFE ON PURPOSE. This template takes TWO layout arguments, and a
@@ -66,6 +66,9 @@ $textLength = intdiv(
 );
 $charsLeft = max(0, $charLimit - $textLength);
 
+// Magento refuses a payment with an attribute it does not know, and an older base module does not declare this one.
+$knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderCommentOffered');
+
 // The asterisk on a required field is for the eye only. A screen reader announces the "required" attribute.
 ?>
 <script>
@@ -79,32 +82,39 @@ $charsLeft = max(0, $charLimit - $textLength);
             remainingChars: 0,
             init() {
                 const root = this.$root;
-                // A field that is switched off is not on the page. The payment then carries what the cart holds.
-                const valueOf = (name, stored) => {
-                    const field = root.querySelector('[name="' + name + '"]');
-
-                    return field ? field.value : stored || '';
-                };
+                const sent = new Set();
+                // What the cart held when this page was made.
+                const storedAs = { order_comment_dropdown: 'storedDropdown', order_comment_text: 'storedText' };
+                const storedIn = (name) => (root.dataset[storedAs[name]] || '').replace(/\r\n?/g, '\n');
+                /*
+                 * A field is sent when the shopper changed it, also to empty. For any other the cart keeps what it has,
+                 * which can have come after this page was made. A field that was sent once is sent every time, so that
+                 * the old value can come back. An older base module learns only from an empty value that a required
+                 * field was offered.
+                 */
+                const isToSend = ({ name, value, required }) =>
+                    sent.has(name) ||
+                    value !== storedIn(name) ||
+                    (required && value === '' && !root.dataset.knowsOffered);
 
                 addToPayment = (event) => {
                     if (!event.detail || !event.detail.paymentMethod) {
                         return;
                     }
                     const payment = event.detail.paymentMethod;
+                    const attributes = root.dataset.knowsOffered ? { order_comment_offered: true } : {};
 
-                    if (!payment.extension_attributes) {
-                        payment.extension_attributes = {};
+                    root.querySelectorAll('select, textarea').forEach((field) => {
+                        if (isToSend(field)) {
+                            attributes[field.name] = field.value;
+                            sent.add(field.name);
+                        }
+                    });
+                    if (Object.keys(attributes).length > 0) {
+                        payment.extension_attributes = Object.assign(payment.extension_attributes || {}, attributes);
                     }
-                    payment.extension_attributes.order_comment_dropdown = valueOf(
-                        'order_comment_dropdown',
-                        root.dataset.storedDropdown
-                    );
-                    payment.extension_attributes.order_comment_text = valueOf(
-                        'order_comment_text',
-                        root.dataset.storedText
-                    );
                 };
-                // What this module listens for. Without this event the payment does not carry the two values.
+                // What this module listens for. Without this event the payment does not carry the fields.
                 window.addEventListener('checkout:payment:before-submit', addToPayment);
                 this.countChars();
             },
@@ -136,6 +146,7 @@ $charsLeft = max(0, $charLimit - $textLength);
 <div x-data="blueFairyOrderComment"
      data-stored-dropdown="<?= $escaper->escapeHtmlAttr($currentDropdown) ?>"
      data-stored-text="<?= $escaper->escapeHtmlAttr($currentText) ?>"
+     data-knows-offered="<?= /* @noEscape */ $knowsOffered ? '1' : '' ?>"
      class="bluefairy-order-comment">
 
     <?php if ($dropdownEnabled): ?>

@@ -3,8 +3,9 @@
 # box.sh <run> <install> <break|-> <themes> - one walkthrough, on the test rig. walk.sh starts it.
 #
 # Everything is under ~/uat-order-comments-hyva/<run>: repo/ (the commit, from GitHub), package/ (its `git archive`, what a
-# merchant gets), revision, shotstore/ (the rig's own scripts), and run/, the run folder that is copied back. The store is
-# a throwaway copy made by host-rig-shotstore.sh; the base install is only read.
+# merchant gets), with --base also base-repo/ and base/ (the same of the base module), revision, shotstore/ (the rig's own
+# scripts), and run/, the run folder that is copied back. The store is a throwaway copy made by host-rig-shotstore.sh;
+# the base install is only read.
 #
 # Whatever happens, the server and the store of this run are gone when it ends, and nothing else is touched. UAT_KEEP=1
 # keeps them for a look, and says how to remove them.
@@ -29,7 +30,9 @@ STORE_DIR=$HOME/shots/$STORE
 PHP=php$(cat "$HOME/.config/bluefairy/php-m$INSTALL") || exit 1
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 DOING='start' SUITE='not started' PACKAGE_TEXT='nothing yet' FINISHED=0 MADE_STORE=0
-export UAT_RIG=$WORK/rig.json E2E_RUN_DIR=$RUN UAT_THEMES=$THEMES
+export UAT_RIG=$WORK/rig.json E2E_RUN_DIR=$RUN UAT_THEMES=$THEMES UAT_ORDERS=1
+# These two breaks are about the script of the fields. The orders would say nothing more.
+case $BREAK in old-templates | unregistered) UAT_ORDERS=0 ;; esac
 mkdir -p "$RUN"
 
 say() { echo "$(date -u +%H:%M:%S) $*"; }
@@ -43,6 +46,7 @@ write_summary() {
         echo "Commit:         $(revision commit)"
         echo "Git tree:       $(revision tree)"
         echo "Tested:         $PACKAGE_TEXT"
+        echo "Base module:    ${BASE_TEXT:-the newest release the install can get}"
         echo "Store:          ${STORE_TEXT:-none}"
         echo "Themes:         $THEMES (one after the other in the store view \"default\"; -cached: with the full page and block caches on)"
         echo "Runner:         ${RUNNER_TEXT:-none}"
@@ -92,25 +96,41 @@ must() { DOING=$1; shift; say "$DOING"; "$@" || exit 1; }
 
 # --- the package -----------------------------------------------------------------------------------------------------
 package() {
-    local version
     [ "$(git -C "$REPO" rev-parse HEAD)" = "$(revision commit)" ] || { echo "repo/ is not the commit"; return 1; }
     git -C "$REPO" archive --format=tar -o "$WORK/package.tar" HEAD || return 1
     mkdir "$WORK/package" && tar -xf "$WORK/package.tar" -C "$WORK/package" || return 1
     [ ! -e "$WORK/package/Test" ] || { echo "the package has a Test directory"; return 1; }
     PACKAGE_TEXT="git archive of the commit, SHA-256 $(sha256sum < "$WORK/package.tar" | cut -d' ' -f1)"
     [ "$BREAK" = - ] || break_it || return 1
-    # composer.json names no version, and Composer reads that of a directory from its Git tag.
-    version=$(sed -n 's/^## \[\{0,1\}\([0-9][0-9.]*\).*/\1/p' "$WORK/package/CHANGELOG.md" | head -n 1)
-    [ -n "$version" ] || { echo "no version in CHANGELOG.md"; return 1; }
+    with_version "$WORK/package"
+}
+# composer.json names no version, and Composer reads that of a directory from its Git tag.
+with_version() {
+    local version
+    version=$(sed -n 's/^## \[\{0,1\}\([0-9][0-9.]*\).*/\1/p' "$1/CHANGELOG.md" | head -n 1)
+    [ -n "$version" ] || { echo "no version in $1/CHANGELOG.md"; return 1; }
     (
-        cd "$WORK/package" && git init -q && git add -A -f &&
+        cd "$1" && git init -q && git add -A -f &&
             git -c user.name=walkthrough -c user.email=walkthrough@example.com -c commit.gpgsign=false \
                 commit -q -m 'The package under test' &&
             git tag "$version" && git checkout -q --detach
     )
 }
+# The base module of --base: the same, from the folder OrderComments of its repository.
+base() {
+    local commit
+    commit=$(revision base)
+    [ -n "$commit" ] || return 0
+    [ "$(git -C "$WORK/base-repo" rev-parse HEAD)" = "$commit" ] || { echo "base-repo/ is not the commit"; return 1; }
+    git -C "$WORK/base-repo" archive --format=tar -o "$WORK/base.tar" HEAD:OrderComments || return 1
+    mkdir "$WORK/base" && tar -xf "$WORK/base.tar" -C "$WORK/base" || return 1
+    BASE_TEXT="git archive of its commit $commit, SHA-256 $(sha256sum < "$WORK/base.tar" | cut -d' ' -f1)"
+    with_version "$WORK/base"
+}
 # The templates as they were before they were written for a strict policy.
 OLD_TEMPLATES=c2eeb739acb4a44c79bbcf67189658ed972df019
+# The templates as they were before they asked what the store had kept, and before they sent only what was changed.
+UNASKED_TEMPLATES=6b05b68eaec4cd882d4e330912d8101525460ec4
 break_it() {
     local name file
     cp -R "$WORK/package/view" "$WORK/before" || return 1
@@ -118,6 +138,7 @@ break_it() {
         file=view/frontend/templates/$name/order-comment.phtml
         case $BREAK in
             old-templates) git -C "$REPO" show "$OLD_TEMPLATES:$file" > "$WORK/package/$file" || return 1 ;;
+            unasked) git -C "$REPO" show "$UNASKED_TEMPLATES:$file" > "$WORK/package/$file" || return 1 ;;
             unregistered) sed -i '/registerInlineScript/d' "$WORK/package/$file" || return 1 ;;
             *) echo "unknown break $BREAK"; return 1 ;;
         esac
@@ -129,6 +150,7 @@ break_it() {
     PACKAGE_TEXT="$PACKAGE_TEXT, BROKEN ON PURPOSE ($BREAK)"
 }
 must 'unpack the package' package
+must 'unpack the base module' base
 
 # --- Playwright and its browser ----------------------------------------------------------------------------------------
 # First, before a store is copied for nothing: the first installed Playwright that can show a page.
@@ -165,13 +187,16 @@ must 'find Playwright and its browser' browser
 
 # --- the store -------------------------------------------------------------------------------------------------------
 make_store() {
+    local modules=(--module "$WORK/package" --module "$TESTS/rig/stand-in")
+    [ ! -d "$WORK/base" ] || modules+=(--module "$WORK/base")
     if [ -e "$STORE_DIR" ] || [ "$(databases)" != 0 ]; then
         echo "$STORE_DIR or the database shot_$STORE is there already, or the database server does not answer"
         return 1
     fi
     # From here on they are this run's own, also when the copy stops halfway.
     MADE_STORE=1
-    bash "$SHOTSTORE" make "$INSTALL" "$STORE" --module "$WORK/package" --module "$TESTS/rig/stand-in"
+    # A Hyvä theme has no checkout by itself. With this option it hands the shopper to Luma's.
+    bash "$SHOTSTORE" make "$INSTALL" "$STORE" "${modules[@]}" --hyva-checkout
 }
 must "copy install $INSTALL to the store $STORE" make_store
 
@@ -179,6 +204,9 @@ prepare() {
     local made
     diff -r -x .git "$WORK/package" "$STORE_DIR/www/vendor/bluefairy/module-order-comments-hyva" ||
         { echo "the store does not have the package"; return 1; }
+    [ ! -d "$WORK/base" ] || diff -r -x .git "$WORK/base" "$STORE_DIR/www/vendor/bluefairy/module-order-comments" ||
+        { echo "the store does not have the base module of --base"; return 1; }
+    cp "$STORE_DIR/INSTALLED" "$RUN/installed.txt" || return 1
     printf '{"root": "%s"}\n' "$STORE_DIR/www" > "$UAT_RIG"
     made=$("$PHP" -d memory_limit=2G -d display_errors=stderr "$TESTS/rig/store.php" "$UAT_RIG" prepare < /dev/null) || return 1
     MADE=$(tail -n 1 <<< "$made") python3 - "$UAT_RIG" "$PHP" "$(cat "$STORE_DIR/port")" <<'PY' || return 1
@@ -232,20 +260,31 @@ DOING='write the run folder'
 node "$TESTS/rig/run-folder.js" "$RUN" > "$WORK/totals" 2>&1
 RECORD=$?
 rm -rf "$RUN/test-results"
-# What each break has to do, and nothing else. In both, the last test of a Hyvä theme passes: it tests the watching itself.
+# What each break has to do, and nothing else. In the first two, the last test of a Hyvä theme passes: it tests
+# the watching itself.
 #   old-templates  in the strict store no field is on the page; in the permissive one every page has errors
 #   unregistered   in the strict store the script of the fields never starts; the permissive one is as it should be
+#   unasked        in both, the two tests of what the store kept fail, and the one of what the payment gets
 caught() {
-    local permissive reason strict
+    local permissive reason strict theme
     case $BREAK in
-        old-templates) permissive='passed=1 failed=15' reason='the comment fields are on the page' ;;
-        unregistered) permissive='passed=16 failed=0' reason='the script of the comment fields has started' ;;
+        old-templates) permissive='passed=1 failed=16' reason='the comment fields are on the page' ;;
+        unregistered) permissive='passed=17 failed=0' reason='the script of the comment fields has started' ;;
+        unasked)
+            for theme in hyva-strict hyva-permissive; do
+                grep -qx "$theme: passed=19 failed=3 skipped=0 of total=22" "$WORK/totals" &&
+                    [ "$(grep -c "^not_passed=$theme: order .*told that a part was not kept" "$WORK/totals")" = 2 ] &&
+                    grep -q "^not_passed=$theme: checkout .*only the changed field is sent" "$WORK/totals" || return 1
+            done
+            [ "$SUITE" = 1 ] && [ "$RECORD" = 0 ]
+            return
+            ;;
     esac
     strict=$(grep '^not_passed=hyva-strict: ' "$WORK/totals")
     [ "$SUITE" = 1 ] && [ "$RECORD" = 0 ] &&
-        grep -qx 'hyva-strict: passed=1 failed=15 skipped=0 of total=16' "$WORK/totals" &&
-        grep -qx "hyva-permissive: $permissive skipped=0 of total=16" "$WORK/totals" &&
-        [ "$(grep -c "$reason" <<< "$strict")" = 15 ] && ! grep -q '^not_passed=[a-z-]*: watching ' "$WORK/totals"
+        grep -qx 'hyva-strict: passed=1 failed=16 skipped=0 of total=17' "$WORK/totals" &&
+        grep -qx "hyva-permissive: $permissive skipped=0 of total=17" "$WORK/totals" &&
+        [ "$(grep -c "$reason" <<< "$strict")" = 16 ] && ! grep -q '^not_passed=[a-z-]*: watching ' "$WORK/totals"
 }
 if [ "$BREAK" = - ]; then
     STATUS=$SUITE

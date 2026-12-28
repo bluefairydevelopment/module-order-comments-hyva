@@ -38,7 +38,7 @@ const SETTINGS = {
     'text/char_limit': '120'
 };
 
-/** Run a PHP program in the store to its end. Anything but exit status 0 is an error. */
+/** Run a PHP program in the store to its end, and return what it printed. Anything but exit status 0 is an error. */
 function run(args, input = '') {
     const done = spawnSync(info.php, ['-d', 'memory_limit=2G', ...args], {
         cwd: info.root,
@@ -50,6 +50,7 @@ function run(args, input = '') {
     if (done.status !== 0) {
         throw new Error(`${args.join(' ')} ended with ${done.status}:\n${done.stdout}\n${done.stderr}`);
     }
+    return done.stdout;
 }
 const inStore = (command, data) =>
     run([path.join(__dirname, '..', 'rig', 'store.php'), String(process.env.UAT_RIG), command], JSON.stringify(data));
@@ -62,6 +63,29 @@ function configure(changes = {}) {
         Object.fromEntries(Object.entries(settings).map(([name, value]) => [`bluefairy_ordercomments/${name}`, value]))
     );
     run(['bin/magento', 'cache:clean', 'config']);
+}
+
+/** The order comment of the order with this number: { option, text }, '' for none. */
+function commentOfOrder(number) {
+    const { option, text } = JSON.parse(String(inStore('order', { number }).trim().split('\n').pop()));
+    return { option: option ?? '', text: text ?? '' };
+}
+
+/**
+ * From now on a save of the cart page waits in the store (rig/stand-in/registration.php), until letGo() is called. The
+ * requests are left alone, so this also works for one that the browser sends while it leaves the page.
+ */
+function holdSaves() {
+    const hold = path.join(info.root, 'var', 'walkthrough-hold');
+    const count = (what) =>
+        fs.existsSync(`${hold}.log`) ? fs.readFileSync(`${hold}.log`, 'utf8').split(what).length - 1 : 0;
+    fs.rmSync(`${hold}.log`, { force: true });
+    fs.writeFileSync(hold, '');
+    return {
+        come: () => count('come'),
+        ended: () => count('ended'),
+        letGo: () => fs.rmSync(hold, { force: true })
+    };
 }
 
 /** Give the store this theme and its caches, and see that it has them. Does nothing when it has them already. */
@@ -141,4 +165,4 @@ async function ready(url, type) {
     throw new Error(`${url} did not come as ${type}: ${seen}`);
 }
 
-module.exports = { info, THEMES, CACHED_PAGE, isStrict, configure, useTheme };
+module.exports = { info, THEMES, CACHED, CACHED_PAGE, isStrict, configure, useTheme, commentOfOrder, holdSaves };

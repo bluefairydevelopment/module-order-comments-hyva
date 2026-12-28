@@ -22,10 +22,9 @@
                               xsi:type="object">BlueFairy\OrderComments\Model\Config\ConfigProvider</argument>
                     <!--
                         The value the quote currently holds, so the field renders showing it.
-                        A field that renders empty while a value is stored DELETES that value
-                        at the payment step, because an empty field means "cleared". It is one shopper's
-                        own value, so the block is cacheable="false": no page with it is kept in the
-                        full page cache.
+                        An empty field beside a stored comment would tell the shopper that
+                        there is none. It is one shopper's own value, so the block is
+                        cacheable="false": no page with it is kept in the full page cache.
                     -->
                     <argument name="comment_values"
                               xsi:type="object">BlueFairy\OrderComments\Model\Quote\CurrentComment</argument>

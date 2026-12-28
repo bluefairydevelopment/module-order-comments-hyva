@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 
 use BlueFairy\OrderComments\Model\Quote\CurrentComment;
+use Magento\Quote\Api\Data\PaymentExtensionInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -148,11 +149,14 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
             preg_match('/\btext-[a-z]+-\d+\b/', $text->getAttribute('class'), $colour);
             $colours[] = $colour[0] ?? '';
         }
-        self::assertSame(['text-gray-600', 'text-gray-600', 'text-green-700', 'text-red-600'], $colours);
+        self::assertSame(
+            ['text-gray-600', 'text-gray-600', 'text-green-700', 'text-red-600', 'text-red-600'],
+            $colours
+        );
     }
 
     /**
-     * The three messages belong to the panel. A store with one field shows them too.
+     * The four messages belong to the panel. A store with one field shows them too.
      */
     public function testEitherFieldAloneHasTheStatusMessages(): void
     {
@@ -165,7 +169,12 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
                 $messages[$message->getAttribute('x-show')] = $message->textContent;
             }
             self::assertSame(
-                ['saving' => 'Saving...', 'saved' => 'Saved', 'error' => 'Could not save. Please try again.'],
+                [
+                    'saving' => 'Saving...',
+                    'saved' => 'Saved',
+                    'cut' => 'Saved, but part of your comment could not be kept. Please check it.',
+                    'error' => 'Could not save. Please try again.',
+                ],
                 $messages,
                 "the store has only the {$field}"
             );
@@ -231,12 +240,21 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         self::demand(CurrentComment::class, 'getColour');
     }
 
-    /** With a field switched off, the payment still carries what the cart holds for it. */
+    /** The script compares each field with these, and sends only one that differs. */
     public function testTheCheckoutPanelCarriesTheStoredValues(): void
     {
         $page = $this->page($this->render('checkout', ['isTextEnabled' => false], ['door', 'Ring "twice"']));
         self::assertSame('door', $page->evaluate('string(//*[@x-data]/@data-stored-dropdown)'));
         self::assertSame('Ring "twice"', $page->evaluate('string(//*[@x-data]/@data-stored-text)'));
+    }
+
+    /** Magento refuses a payment with an attribute that the installed base module does not declare. */
+    public function testTheCheckoutPanelSaysWhetherTheBaseModuleKnowsTheAttribute(): void
+    {
+        self::assertSame(
+            method_exists(PaymentExtensionInterface::class, 'getOrderCommentOffered') ? '1' : '',
+            $this->page($this->render('checkout'))->evaluate('string(//*[@x-data]/@data-knows-offered)')
+        );
     }
 
     public function testTheCartPanelNamesTheAddressItSavesTo(): void

@@ -32,7 +32,7 @@ function scriptOf(template) {
  * A field with this value in the HTML. Like a browser's, a dropdown has the value '' when it is given one that is not
  * among its options, and has no defaultValue.
  */
-function fieldWith(name, value, maxLength, options) {
+function fieldWith(name, value, maxLength, options, required) {
     const isDropdown = name === DROPDOWN;
     const allowed = (wanted) => (!isDropdown || options.includes(wanted) ? wanted : '');
     const lines = (text) => text.replaceAll('\r\n', '\n');
@@ -42,6 +42,7 @@ function fieldWith(name, value, maxLength, options) {
         name,
         localName: isDropdown ? 'select' : 'textarea',
         maxLength,
+        required,
         defaultValue: isDropdown ? undefined : value,
         querySelector: (selector) => {
             assert.equal(selector, 'option[selected]');
@@ -61,9 +62,9 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * A page with the template's component on it. `fields` maps the names of the fields that are switched on to
- * [value, limit]. Before Alpine starts, the browser puts `restored` into them without an event, and `early` is entered
- * with the events of a shopper; then `beforeStart` runs. Time stands still until clock.pass() is called, and a request
- * waits until the test answers it.
+ * [value, limit, is required]. Before Alpine starts, the browser puts `restored` into them without an event, and
+ * `early` is entered with the events of a shopper; then `beforeStart` runs. Time stands still until clock.pass() is
+ * called, and a request waits until the test answers it.
  */
 function open(
     template,
@@ -163,8 +164,8 @@ function open(
     /** Alpine starts the component on a panel with these fields. */
     function start(shown, options = ['', 'door', 'neighbour'], putBack = {}, entered = {}, beforeInit = () => {}) {
         const component = registered[names[0]]();
-        const elements = Object.entries(shown).map(([name, [value, maxLength = -1]]) =>
-            fieldWith(name, value, maxLength, options)
+        const elements = Object.entries(shown).map(([name, [value, maxLength = -1, required = false]]) =>
+            fieldWith(name, value, maxLength, options, required)
         );
 
         elements.filter(({ name }) => name in putBack).forEach((field) => (field.value = putBack[field.name]));
@@ -216,7 +217,7 @@ function open(
             clock.pass(300);
         },
         status() {
-            return ['saving', 'saved', 'error'].filter((name) => this.component[name]).join(' ');
+            return ['saving', 'saved', 'cut', 'error'].filter((name) => this.component[name]).join(' ');
         },
         /** Hyvä puts a new cart on the page. A store without a strict policy runs its scripts again. */
         replace(shown, { runsScripts = false, options } = {}) {
@@ -515,6 +516,82 @@ test('cart: "Saved" goes away as soon as the shopper changes a field again', asy
         assert.equal(page.status(), '');
         assert.equal(page.requests.length, 1);
     }
+});
+
+const HTML_TEXT = 'Deliver <before 5pm';
+
+test('cart: a text the store cut takes the place of what was typed, and the shopper is told', async () => {
+    const page = cart();
+
+    page.type(HTML_TEXT);
+    page.component.onFieldLeft();
+    page.requests[0].answer({ success: true, [TEXT]: 'Deliver ' });
+    await settle();
+    assert.equal(page.field(TEXT).value, 'Deliver ');
+    assert.equal(page.component.remainingChars, 112);
+    assert.equal(page.status(), 'cut');
+
+    // It stays, also on a new panel, and the stored text is not sent again.
+    page.replace({ [DROPDOWN]: [''], [TEXT]: ['', 120] });
+    assert.equal(page.field(TEXT).value, 'Deliver ', 'the HTML is from before the save');
+    page.component.onFieldLeft();
+    page.clock.pass(60_000);
+    page.dispatch('beforeunload');
+    assert.equal(page.status(), 'cut');
+    assert.equal(page.requests.length, 1);
+
+    page.type('Deliver before 5pm');
+    assert.equal(page.status(), '');
+    page.component.onFieldLeft();
+    page.requests[1].answer({ success: true, [TEXT]: 'Deliver before 5pm' });
+    await settle();
+    assert.equal(page.status(), 'saved');
+    assert.equal(page.field(TEXT).value, 'Deliver before 5pm');
+});
+
+test('cart: an option the store no longer has is not shown as picked, and the shopper is told', async () => {
+    const page = open('cart', { [DROPDOWN]: ['neighbour'], [TEXT]: ['Ring twice.', 120] });
+
+    page.choose('door');
+    page.requests[0].answer({ success: true, [DROPDOWN]: '' });
+    await settle();
+    assert.equal(page.field(DROPDOWN).value, '');
+    assert.equal(page.field(TEXT).value, 'Ring twice.', 'was not sent');
+    assert.equal(page.status(), 'cut');
+    page.component.onFieldLeft();
+    page.dispatch('beforeunload');
+    assert.equal(page.requests.length, 1);
+});
+
+test('cart: a text the shopper has gone on typing is left alone, and the next save answers for it', async () => {
+    const page = cart();
+
+    page.type(HTML_TEXT);
+    page.component.onFieldLeft();
+    page.type(`${HTML_TEXT}, please`);
+    page.requests[0].answer({ success: true, [TEXT]: 'Deliver ' });
+    await settle();
+    assert.equal(page.field(TEXT).value, `${HTML_TEXT}, please`);
+    page.clock.pass(800);
+    assert.equal(page.requests[1].sent[TEXT], `${HTML_TEXT}, please`);
+    page.requests[1].answer({ success: true, [TEXT]: 'Deliver ' });
+    await settle();
+    assert.equal(page.field(TEXT).value, 'Deliver ');
+    assert.equal(page.status(), 'cut');
+});
+
+test('cart: that one field was cut is still said when the save of the other one ends', async () => {
+    const page = cart();
+
+    page.choose('door');
+    page.type('Ring twice.');
+    page.requests[0].answer({ success: true, [DROPDOWN]: '' });
+    await settle();
+    assert.equal(page.field(DROPDOWN).value, '');
+    page.clock.pass(800);
+    page.requests[1].answer({ success: true, [TEXT]: 'Ring twice.' });
+    await settle();
+    assert.equal(page.status(), 'cut');
 });
 
 const FAILURES = {
@@ -843,9 +920,14 @@ test('cart: an option the store has removed is not cleared by the page itself', 
     );
 });
 
-const checkout = (fields, dataset) => open('checkout', fields, { dataset });
+/** The checkout fields on a page of a cart that holds what is in their HTML. */
+const checkout = (fields, dataset) => {
+    const [storedDropdown, storedText] = [DROPDOWN, TEXT].map((name) => fields[name]?.[0] ?? '');
 
-test('checkout: the payment carries the two values as they are in the fields', () => {
+    return open('checkout', fields, { dataset: { storedDropdown, storedText, ...dataset } });
+};
+
+test('checkout: the payment carries the two values the shopper entered', () => {
     const page = checkout({ [DROPDOWN]: ['door'], [TEXT]: ['Ring twice.', 120] });
     const paymentMethod = { method: 'checkmo', extension_attributes: { agreement_ids: ['1'] } };
 
@@ -858,21 +940,52 @@ test('checkout: the payment carries the two values as they are in the fields', (
     });
 });
 
-test('checkout: a payment without extension attributes gets them, also when the fields are empty', () => {
-    const page = checkout({ [DROPDOWN]: [''], [TEXT]: ['', 120] });
-    const paymentMethod = { method: 'checkmo' };
-
-    page.dispatch(BEFORE_SUBMIT, { detail: { paymentMethod } });
-    assert.equal(JSON.stringify(paymentMethod.extension_attributes), JSON.stringify({ [DROPDOWN]: '', [TEXT]: '' }));
-});
-
-test('checkout: a field that is switched off keeps the value of the cart', () => {
-    const page = checkout({ [DROPDOWN]: ['door'] }, { storedDropdown: 'neighbour', storedText: 'Ring twice.' });
+/** What the payment gets when the event is sent now. */
+function paymentOf(page) {
     const paymentMethod = {};
 
     page.dispatch(BEFORE_SUBMIT, { detail: { paymentMethod } });
-    assert.equal(paymentMethod.extension_attributes[DROPDOWN], 'door');
-    assert.equal(paymentMethod.extension_attributes[TEXT], 'Ring twice.');
+    // The object is made in the other context, which deepEqual tells apart.
+    return JSON.parse(JSON.stringify(paymentMethod));
+}
+
+test('checkout: a field the shopper did not change is not sent, and one that was cleared is', () => {
+    const page = checkout({ [DROPDOWN]: ['door'], [TEXT]: ['Ring\r\ntwice.', 120] });
+
+    assert.deepEqual(paymentOf(page), {});
+    page.field(TEXT).value = '';
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [TEXT]: '' } });
+});
+
+test('checkout: a field that was sent once is sent again, so that the old text can come back', () => {
+    const page = checkout({ [DROPDOWN]: ['door'], [TEXT]: ['Ring twice.', 120] });
+
+    page.field(TEXT).value = 'Ring once.';
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [TEXT]: 'Ring once.' } });
+    page.field(TEXT).value = 'Ring twice.';
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [TEXT]: 'Ring twice.' } });
+});
+
+test('checkout: an option of the cart that the store no longer has is sent as none', () => {
+    const page = checkout({ [DROPDOWN]: [''] }, { storedDropdown: 'gone' });
+
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [DROPDOWN]: '' } });
+});
+
+test('checkout: a field that is switched off is not sent', () => {
+    const page = checkout({ [DROPDOWN]: ['door'] }, { storedText: 'Ring twice.' });
+
+    page.field(DROPDOWN).value = 'neighbour';
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [DROPDOWN]: 'neighbour' } });
+});
+
+test('checkout: the store learns that an empty required field was offered, from an older base module too', () => {
+    const fields = { [DROPDOWN]: ['door', -1, true], [TEXT]: ['', 120, true] };
+
+    assert.deepEqual(paymentOf(checkout(fields)), { extension_attributes: { [TEXT]: '' } });
+    assert.deepEqual(paymentOf(checkout(fields, { knowsOffered: '1' })), {
+        extension_attributes: { order_comment_offered: true }
+    });
 });
 
 test('checkout: an event without a payment method is left alone', () => {

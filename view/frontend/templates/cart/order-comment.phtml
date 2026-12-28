@@ -23,9 +23,8 @@ if ($viewModel === null) {
 }
 
 /*
- * What the quote already holds. The fields below are rendered with it, because an empty field
- * means "the shopper cleared it" to the server - so a field that renders empty while a value is
- * stored deletes that value.
+ * What the quote already holds. The fields below are rendered with it: an empty field beside a
+ * stored comment would tell the shopper that there is none.
  */
 /**
  * NULL-SAFE ON PURPOSE. This template takes TWO layout arguments, and a
@@ -129,6 +128,7 @@ $saveError = (string) __('Could not save. Please try again.');
     const unsaved = new Set();
     const early = new Set();
     const undone = new Set();
+    const cut = new Set();
     let request = null;
     let pauseTimer = null;
     let savedTimer = null;
@@ -145,7 +145,9 @@ $saveError = (string) __('Could not save. Please try again.');
         }
         values[field.name] = field.value;
         unsaved.add(field.name);
-        if (status === 'saved') {
+        cut.delete(field.name);
+        if (status === 'saved' || status === 'cut') {
+            cut.clear();
             show('');
         }
         saveAfter(pause);
@@ -275,18 +277,41 @@ $saveError = (string) __('Could not save. Please try again.');
                 savedAt[name] = performance.now();
                 if (answered.values[name] === values[name]) {
                     unsaved.delete(name);
+                    take(name, answer[name]);
                 }
             });
         }
         if (!isOutdated) {
             // The store's own message says what is wrong, also when trying again does not help.
-            show(answer.success ? 'saved' : 'error', answer.message);
+            const saved = cut.size > 0 ? 'cut' : 'saved';
+
+            show(answer.success ? saved : 'error', answer.message);
         } else if (pauseTimer === null) {
             send();
         }
     }
 
-    // "Saved" goes away by itself, or with the next change. An error stays until the next save starts.
+    /*
+     * The store can keep less than it was sent: it takes out what looks like HTML, and an option the merchant has
+     * removed meanwhile. An older base module does not say what it kept.
+     */
+    function take(name, stored) {
+        if (typeof stored !== 'string' || stored === values[name]) {
+            return;
+        }
+        const field = root.querySelector(`[name="${name}"]`);
+
+        values[name] = stored;
+        remember(name, stored);
+        cut.add(name);
+        if (field) {
+            field.value = stored;
+            panel.countChars();
+        }
+    }
+
+    // "Saved" goes away by itself, or with the next change. That a part was cut stays until the next change, and an
+    // error until the next save starts.
     function show(newStatus, newMessage) {
         clearTimeout(savedTimer);
         status = newStatus;
@@ -300,6 +325,7 @@ $saveError = (string) __('Could not save. Please try again.');
     function updatePanel() {
         panel.saving = status === 'saving';
         panel.saved = status === 'saved';
+        panel.cut = status === 'cut';
         panel.error = status === 'error';
         panel.message = message;
     }
@@ -309,6 +335,7 @@ $saveError = (string) __('Could not save. Please try again.');
             remainingChars: 0,
             saving: false,
             saved: false,
+            cut: false,
             error: false,
             message: '',
             init() {
@@ -442,6 +469,7 @@ $saveError = (string) __('Could not save. Please try again.');
     <div class="flex justify-between mt-1" aria-live="polite">
         <span x-show="saving" x-cloak class="text-xs text-gray-600"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
         <span x-show="saved" x-cloak class="text-xs text-green-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
+        <span x-show="cut" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Saved, but part of your comment could not be kept. Please check it.')) ?></span>
         <span x-show="error" x-cloak x-text="message" class="text-xs text-red-600"><?= $escaper->escapeHtml($saveError) ?></span>
         <span class="text-xs" aria-hidden="true">&nbsp;</span>
     </div>
