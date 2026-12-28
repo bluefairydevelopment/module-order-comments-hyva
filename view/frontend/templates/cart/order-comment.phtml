@@ -363,9 +363,9 @@ $saveError = (string) __('Could not save. Please try again.');
         }
     }
 
-    // What there still is to say about the fields when nothing else is shown.
+    // What there still is to say about the fields when nothing else is shown. That one is not saved comes first.
     function lasting() {
-        return [...notices.values()].pop() || (cutOff.size > 0 ? 'error' : '');
+        return cutOff.size > 0 ? 'error' : [...notices.values()].pop() || '';
     }
 
     function isNotice() {

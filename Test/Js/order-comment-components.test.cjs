@@ -714,6 +714,16 @@ test('cart: back from the page cache, the error stays while the other field is s
     assert.equal(page.status(), 'saved');
 });
 
+test('cart: back from the page cache, the error comes before what is said about the other field', async () => {
+    const page = await cutOff();
+
+    page.choose('door');
+    page.requests[1].answer({ success: true, [DROPDOWN]: '' });
+    await settle();
+    assert.equal(page.field(DROPDOWN).value, '');
+    assert.equal(page.status(), 'error', 'the text is not saved');
+});
+
 test('cart: back from the page cache, an answer that comes late still counts', async () => {
     const page = cart();
 
