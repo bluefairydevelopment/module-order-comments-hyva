@@ -35,6 +35,7 @@
 - The package no longer contains the repository's `.gitignore`.
 
 ### Tests
+- The files of the browser walkthrough follow the Magento coding standard and are formatted with Prettier.
 - A new test runs Magento's own template minifier (**Minify Html**) on every template and compares the page with the one of the template as it is. The walkthrough can run with Minify Html on.
 - New tests read every template for what a strict policy refuses, run the two templates and their scripts, and walk through the cart page in a browser. The checkout fields are walked through on a test page, not in Hyvä Checkout.
 - The test that keeps this module's templates inside Hyvä's Tailwind build now covers templates at any folder depth, and checks both styles of CSS comment.

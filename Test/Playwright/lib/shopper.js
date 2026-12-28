@@ -108,8 +108,7 @@ async function openCart(page, theme) {
     }
     await page.goto(CART);
     const fields = await fieldsAreShown(page);
-    const hasStarted = () =>
-        fields.text.evaluate((field) => Boolean(window['jQuery']?._data(field, 'events')?.input));
+    const hasStarted = () => fields.text.evaluate((field) => Boolean(window['jQuery']?._data(field, 'events')?.input));
     await expect.poll(hasStarted, { message: 'the script of the comment fields has started' }).toBe(true);
     await page.waitForLoadState('networkidle');
     return fields;

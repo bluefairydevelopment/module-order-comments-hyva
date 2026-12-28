@@ -121,7 +121,10 @@ test('5 a shopper who goes to the checkout right after typing has the comment on
     const asked = [];
     page.on('request', (request) => asked.push(request.url()));
     await write(fields, TEXT);
-    expect(asked.filter((url) => SAVE.test(url)), 'nothing was saved before the shopper left').toEqual([]);
+    expect(
+        asked.filter((url) => SAVE.test(url)),
+        'nothing was saved before the shopper left'
+    ).toEqual([]);
     await openCheckout(page);
     const save = asked.findIndex((url) => SAVE.test(url));
     const next = asked.findIndex((url) => new URL(url).pathname === '/checkout/');

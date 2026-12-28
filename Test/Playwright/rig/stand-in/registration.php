@@ -25,8 +25,11 @@ ComponentRegistrar::register(ComponentRegistrar::MODULE, 'BlueFairyTest_OrderCom
     ignore_user_abort(true);
     file_put_contents("$hold.log", "come\n", FILE_APPEND | LOCK_EX);
     register_shutdown_function(static fn () => file_put_contents("$hold.log", "ended\n", FILE_APPEND | LOCK_EX));
-    for ($waited = 0; $waited < 1200 && is_file($hold); $waited++) {
-        usleep(100_000);
+    for ($waited = 0; $waited < 1200; $waited++) {
         clearstatcache(true, $hold);
+        if (!is_file($hold)) {
+            break;
+        }
+        usleep(100_000);
     }
 })(dirname(__DIR__, 3) . '/var/walkthrough-hold');

@@ -8,7 +8,9 @@
         "bluefairy/module-order-comments-hyva": "*"
     },
     "autoload": {
-        "files": ["registration.php"],
+        "files": [
+            "registration.php"
+        ],
         "psr-4": {
             "BlueFairyTest\\OrderCommentsStandIn\\": ""
         }
