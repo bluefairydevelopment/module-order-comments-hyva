@@ -25,6 +25,7 @@ use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\App\State;
+use Magento\Framework\Indexer\IndexerRegistry;
 use Magento\Framework\ObjectManager\ConfigLoaderInterface;
 use Magento\Store\Model\StoreManagerInterface;
 
@@ -32,6 +33,14 @@ use Magento\Store\Model\StoreManagerInterface;
 const VIEWS = ['hyva-strict' => 'hyva', 'hyva-permissive' => 'hyvans'];
 
 const PRODUCT = ['sku' => 'walkthrough-mug', 'name' => 'Walkthrough mug'];
+
+const INDEXERS = [
+    'cataloginventory_stock',
+    'catalog_category_product',
+    'catalog_product_attribute',
+    'catalog_product_price',
+    'catalogsearch_fulltext',
+];
 
 $file    = (string) ($argv[1] ?? '');
 $command = (string) ($argv[2] ?? '');
@@ -115,6 +124,21 @@ if ($command === 'prepare') {
         ->setCustomAttribute('tax_class_id', 0)
         ->setStockData(['use_config_manage_stock' => 1, 'qty' => 100000, 'is_in_stock' => 1]);
     $product = $objects->get(ProductRepositoryInterface::class)->save($product);
+    $id      = (int) $product->getId();
+    // The installs index by schedule, which is their cron's work, and a throwaway store has no cron. Magento sells
+    // nothing that is not in these. The stock comes first: the price index asks for it.
+    foreach (INDEXERS as $indexer) {
+        $objects->get(IndexerRegistry::class)->get($indexer)->reindexRow($id);
+    }
+    $indexes = ['cataloginventory_stock_status' => 'product_id', 'catalog_product_index_price' => 'entity_id'];
+    foreach ($indexes as $index => $key) {
+        $rows = $connection->select()
+            ->from($resource->getTableName($index), ['count' => 'COUNT(*)'])
+            ->where($key . ' = ?', $id);
+        if ((int) $connection->fetchOne($rows) === 0) {
+            throw new RuntimeException("The made-up product is not in {$index}, so no shopper can buy it");
+        }
+    }
 
     $select = $connection->select()->from($table, ['path', 'value']);
     foreach ($ofThe as $condition => $value) {
@@ -122,7 +146,7 @@ if ($command === 'prepare') {
     }
     $metadata = $objects->get(ProductMetadataInterface::class);
     $answer   = [
-        'product' => ['id' => (int) $product->getId()] + PRODUCT,
+        'product' => ['id' => $id] + PRODUCT,
         'luma'    => $connection->fetchPairs($select),
         'version' => $metadata->getVersion(),
         'edition' => $metadata->getEdition(),
