@@ -37,7 +37,7 @@
 ### Tests
 - The browser walkthrough puts its made-up product into Magento's indexes itself, and stops at once when it cannot be bought or the comment fields are not in the cart. It also stops after three failed tests.
 - The walkthrough reads from the page itself that a comment is sent on leaving, before the next page is asked for. The page can send it a second time on its way out.
-- For the page that Magento caches, the walkthrough uses the customer service page. Magento does not cache the contact page.
+- For the page that Magento caches, the walkthrough uses the customer service page. Magento does not cache the contact page. In the strict theme it does not judge the scripts of that page, which Magento itself serves without their hashes.
 - The files of the browser walkthrough follow the Magento coding standard and are formatted with Prettier.
 - A new test runs Magento's own template minifier (**Minify Html**) on every template and compares the page with the one of the template as it is. The walkthrough can run with Minify Html on.
 - New tests read every template for what a strict policy refuses, run the two templates and their scripts, and walk through the cart page in a browser. The checkout fields are walked through on a test page, not in Hyvä Checkout.

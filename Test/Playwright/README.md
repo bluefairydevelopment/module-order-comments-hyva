@@ -45,6 +45,8 @@ These five need a base module that answers a save with what it kept, and that se
 checkout: see `--base`.
 
 Each of the tests in the first two files ends with: no error in the browser's console, no refused script, no answer that is an error.
+One page is left out of that: in `hyva-strict-cached`, the page test 5 leaves to. Magento serves it from its cache without
+the hashes of its inline scripts, so the browser refuses them. It has no comment fields.
 `specs/watching.spec.js` plants an inline script and an error, and shows that both would have been noticed.
 
 **Luma**, `specs/luma.spec.js`:

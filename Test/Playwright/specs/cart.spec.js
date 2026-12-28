@@ -1,6 +1,6 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
-const { info, CACHED_PAGE, configure, useTheme } = require('../lib/store');
+const { info, CACHED, CACHED_PAGE, configure, useTheme } = require('../lib/store');
 const {
     CART,
     SAVE,
@@ -127,9 +127,19 @@ test('5 a shopper who leaves right after typing finds the comment again @M2MAP-8
     const problems = await watch(page);
     await noteLeaving(page);
     const fields = await cartOf(page, testInfo);
+    await expectClean(page, problems);
     await write(fields, TEXT);
     await page.goto(CACHED_PAGE);
     await expectSentOnLeaving(page);
+    if (testInfo.project.name === `hyva-strict${CACHED}`) {
+        // Magento serves a page from its cache without the hashes of the scripts in it, so a strict policy refuses them
+        // all (bluefairy/module-csp-page-cache mends that). This page has no comment fields, and the cart is not cached.
+        await page.waitForLoadState('networkidle');
+        await page.waitForTimeout(500);
+        const elsewhere = problems.filter((text) => /^policy violation/.test(text) && !text.endsWith(CACHED_PAGE));
+        expect(elsewhere, 'refused scripts of other pages').toEqual([]);
+        problems.length = 0;
+    }
 
     // The browser sends the two in this order. Which one the store finishes first is not certain, because they come on
     // two connections, so the first cart page can still be without the comment.
