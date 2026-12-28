@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# walk.sh [--install 249|248] [--base <checkout>] [--break old-templates|unregistered|unasked] - the walkthrough of the
-# order comments on a Hyvä store, started on a developer machine: the rig gets the commit from GitHub and runs it, and
-# the run folder comes back. Commit and push first. Nothing is tested on this machine.
+# walk.sh [--install 249|248] [--base <checkout>] [--break old-templates|unregistered|unasked] [--minify] - the
+# walkthrough of the order comments on a Hyvä store, started on a developer machine: the rig gets the commit from GitHub
+# and runs it, and the run folder comes back. Commit and push first. Nothing is tested on this machine.
 #
 #   RIG_HOME    a checkout of magento-rig (its bin/rig and infra/, with host-rig-walk.sh). Required.
 #   E2E_RUNS    where run folders go. Required.
@@ -12,16 +12,18 @@
 # --base is a checkout of the repository of the base module, with its commit pushed: the store gets that commit, and not
 # the newest release.
 # --break changes the package before it is installed, to see the walkthrough go red (README.md says which tests).
+# --minify runs hyva-strict and luma with Magento's "Minify Html" on, in the default mode, where Magento uses it.
 # The rig must be started. It is not stopped here. Exit status: box.sh's, or that of the step before it that stopped the
 # run (6: no turn in the rig's queue), or 2 when this could not start or bring the folder back.
 set -euo pipefail
 
 COMMAND="walk.sh $*"
-INSTALL=249 BREAK=- BASE='' THEMES=hyva-strict,hyva-permissive,hyva-strict-cached,hyva-permissive-cached,luma
+INSTALL=249 BREAK=- BASE='' MINIFY=0 THEMES=hyva-strict,hyva-permissive,hyva-strict-cached,hyva-permissive-cached,luma
 while [ $# -gt 0 ]; do
     case $1 in
         --install) INSTALL=${2:?--install needs a value}; shift 2 ;;
         --base) BASE=$(git -C "${2:?--base needs a value}" rev-parse --show-toplevel) || exit 2; shift 2 ;;
+        --minify) MINIFY=1; shift ;;
         --break) BREAK=${2:?--break needs a value}; shift 2 ;;
         *) sed -n '3,17p' "$0"; exit 2 ;;
     esac
@@ -29,6 +31,7 @@ done
 case $INSTALL in 249 | 248) ;; *) echo "unknown install $INSTALL" >&2; exit 2 ;; esac
 case $BREAK in - | old-templates | unregistered | unasked) ;; *) echo "unknown break $BREAK" >&2; exit 2 ;; esac
 [ "$BREAK" != unasked ] || [ -n "$BASE" ] || { echo "--break unasked needs --base" >&2; exit 2; }
+[ "$BREAK" = - ] || [ "$MINIFY" = 0 ] || { echo "--break and --minify are two runs" >&2; exit 2; }
 case ${UAT_KEEP:-0} in 0 | 1) ;; *) echo "UAT_KEEP is 0 or 1" >&2; exit 2 ;; esac
 [ -x "${RIG_HOME:-}/bin/rig" ] || { echo "RIG_HOME must be a checkout of magento-rig (bin/rig)" >&2; exit 2; }
 [ -n "${E2E_RUNS:-}" ] || { echo "E2E_RUNS must name the folder for the run folders" >&2; exit 2; }
@@ -38,6 +41,7 @@ cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 COMMIT=$(git rev-parse HEAD)
 RUN=$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:7}
 [ "$BREAK" = - ] || { RUN=$RUN-$BREAK; THEMES=hyva-strict,hyva-permissive; }
+[ "$MINIFY" = 0 ] || { RUN=$RUN-minify; THEMES=hyva-strict,luma; }
 DIR=uat-order-comments-hyva/$RUN
 TARGET=$E2E_RUNS/$RUN
 
@@ -87,7 +91,7 @@ STATUS=0
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$TMP" -cf - . | rig "tar -xf - -C $DIR" || STATUS=$?
 
 [ "$STATUS" != 0 ] ||
-    rig "UAT_KEEP=${UAT_KEEP:-0} UAT_PLAYWRIGHT=$(printf %q "${UAT_PLAYWRIGHT:-}") bash $DIR/repo/Test/Playwright/rig/box.sh $RUN $INSTALL $BREAK $THEMES" < /dev/null ||
+    rig "UAT_KEEP=${UAT_KEEP:-0} UAT_MINIFY=$MINIFY UAT_PLAYWRIGHT=$(printf %q "${UAT_PLAYWRIGHT:-}") bash $DIR/repo/Test/Playwright/rig/box.sh $RUN $INSTALL $BREAK $THEMES" < /dev/null ||
     STATUS=$?
 
 # box.sh makes run/ first of all. Without it nothing was tested, and there is no record to bring back.

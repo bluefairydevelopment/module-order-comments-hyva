@@ -175,7 +175,8 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
                     'saving' => 'Saving...',
                     'saved' => 'Saved',
                     'cut' => 'Saved, but part of your comment could not be kept. Please check it.',
-                    'restored' => 'This is your saved comment. If you just entered something else, please enter it again.',
+                    'restored' => 'The field shows what is saved in your cart. '
+                        . 'If you just entered something else, please enter it again.',
                     'error' => 'Could not save. Please try again.',
                 ],
                 $messages,

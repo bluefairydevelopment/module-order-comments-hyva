@@ -224,6 +224,20 @@ PY
 }
 must 'prepare the store' prepare
 
+# UAT_MINIFY=1: the templates as a store with "Minify Html" runs them. Magento minifies none in developer mode. In default
+# mode it does so when a template is first used, and keeps the result in var/view_preprocessed.
+MINIFIED=$STORE_DIR/www/var/view_preprocessed
+minify() {
+    cd "$STORE_DIR/www" || return 1
+    sed -i "s/'MAGE_MODE' => '[a-z]*'/'MAGE_MODE' => 'default'/" app/etc/env.php
+    grep -q "'MAGE_MODE' => 'default'" app/etc/env.php || { echo 'the store is not in default mode'; return 1; }
+    "$PHP" -d memory_limit=2G "$TESTS/rig/store.php" "$UAT_RIG" settings <<< '{"dev/template/minify_html": "1"}' || return 1
+    rm -rf "$MINIFIED" || return 1
+    "$PHP" bin/magento cache:flush || return 1
+    STORE_TEXT="$STORE_TEXT, in default mode with Minify Html on"
+}
+[ "${UAT_MINIFY:-0}" = 0 ] || must 'switch Minify Html on' minify
+
 # The port follows from the name of the store, so another server can have it. Then the walkthrough would be of that one.
 serve() {
     local n port mark
@@ -263,6 +277,21 @@ DOING='write the run folder'
 node "$TESTS/rig/run-folder.js" "$RUN" > "$WORK/totals" 2>&1
 RECORD=$?
 rm -rf "$RUN/test-results"
+# Magento made these files while the pages were asked for, so it used them. A line for each in the totals.
+was_minified() {
+    local file made=$MINIFIED/pub/static/vendor/bluefairy source=$STORE_DIR/www/vendor/bluefairy status=0
+    for file in module-order-comments/view/frontend/templates/cart/order-comment.phtml \
+        module-order-comments-hyva/view/frontend/templates/{cart,checkout}/order-comment.phtml; do
+        if [ -s "$made/$file" ] && [ "$(wc -l < "$made/$file")" -lt "$(wc -l < "$source/$file")" ]; then
+            echo "minified=$file"
+        else
+            echo "gap=$file was not used in its minified form"
+            status=1
+        fi
+    done
+    return "$status"
+}
+[ "${UAT_MINIFY:-0}" = 0 ] || was_minified >> "$WORK/totals" || RECORD=1
 # What each break has to do, and nothing else. In the first two, the last test of a Hyvä theme passes: it tests
 # the watching itself.
 #   old-templates  in the strict store no field is on the page; in the permissive one every page has errors

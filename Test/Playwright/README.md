@@ -90,13 +90,20 @@ would get, runs the tests, copies the record back and drops the store. The recor
 `summary.txt`, `report/` (Playwright's report and `results.json`), `screenshots/` (`<spec>-<step>-<theme>.png`) and
 `log.txt`.
 
-The exit status is 0 only when all 94 tests ran, passed and have a picture, and the store is gone again. A new test
-changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
+The exit status is 0 only when all tests ran (94, or 32 with `--minify`), passed and have a picture, and the
+store is gone again. A new test changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
 the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
 Look at the pictures. A test sees that a text is there, not that it is readable. The store has the stylesheet Hyvä
 ships, not one built with this module's templates, so a few distances and colours are missing in them.
 
 The product and the comments are made up, and the copy has Magento's mail switched off.
+
+### With Minify Html
+
+`--minify` runs `hyva-strict` and `luma`, 32 tests, with Magento's **Minify Html** on. Magento then takes comments and
+line breaks out of every template, which can break one. It does not do so in developer mode, so the store is put in the
+default mode. The run also fails when Magento did not make and use the minified file of one of the three templates:
+`summary.txt` has a line `minified=` for each. The setting is made in the throwaway store only, and goes with it.
 
 ## See it fail
 

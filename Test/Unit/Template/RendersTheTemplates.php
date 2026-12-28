@@ -36,15 +36,25 @@ trait RendersTheTemplates
         return ['cart' => ['cart'], 'checkout' => ['checkout']];
     }
 
+    private static function pathOf(string $template): string
+    {
+        return dirname(__DIR__, 3) . '/view/frontend/templates/' . $template . '/order-comment.phtml';
+    }
+
     /**
      * @param string $template cart or checkout
      * @param array<string, mixed>|null $settings overrides of a store with both fields switched on; null is a layout
      *     without view_model
      * @param array{string, string}|null $stored dropdown and text of the cart; null is a layout without comment_values
+     * @param string|null $path another file to run in place of the template
      */
-    private function render(string $template, ?array $settings = [], ?array $stored = ['', '']): string
-    {
-        $path = dirname(__DIR__, 3) . '/view/frontend/templates/' . $template . '/order-comment.phtml';
+    private function render(
+        string $template,
+        ?array $settings = [],
+        ?array $stored = ['', ''],
+        ?string $path = null
+    ): string {
+        $path ??= self::pathOf($template);
         self::assertFileExists($path, 'the template moved - this test is measuring nothing');
 
         $instance = new ReflectionProperty(ObjectManager::class, '_instance');

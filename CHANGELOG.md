@@ -27,13 +27,14 @@
 ### Changed
 - Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.
 - Cart page: only the fields the shopper changed are sent with a save. The cart keeps its value for the others, also for a field that is switched off.
-- Cart page: when the page has loaded, the fields show the text and the option the cart has. Older ones that the browser puts back into the fields, before the shopper has clicked or pressed a key, are not kept and not saved, and the page says: "This is your saved comment. If you just entered something else, please enter it again." This undoes only the first such change of each field, and only until one second after the page has loaded, so that voice control can still enter a comment. When the shopper picks an option or changes the text of the cart while the page is still loading, that is kept and saved.
+- Cart page: when the page has loaded, the fields show the text and the option the cart has. Older ones that the browser puts back into the fields, before the shopper has clicked or pressed a key, are not kept and not saved, and the page says: "The field shows what is saved in your cart. If you just entered something else, please enter it again." This undoes only the first such change of each field, and only until one second after the page has loaded, so that voice control can still enter a comment. When the shopper picks an option or changes the text of the cart while the page is still loading, that is kept and saved.
 - Cart page: "Saved" goes away as soon as the shopper changes a field again.
 - The functions `blueFairyOrderComment()` and `blueFairyCartOrderComment()` are no longer global. The Alpine components have the same names, `x-data="blueFairyOrderComment"` and `x-data="blueFairyCartOrderComment"`. A theme that overrides one of the two templates keeps its own copy, which needs the same changes to work under a strict policy.
 - The README and `composer.json` say that the checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them. The README also says what a checkout must have for the fields to appear.
 - The package no longer contains the repository's `.gitignore`.
 
 ### Tests
+- A new test runs Magento's own template minifier (**Minify Html**) on every template and compares the page with the one of the template as it is. The walkthrough can run with Minify Html on.
 - New tests read every template for what a strict policy refuses, run the two templates and their scripts, and walk through the cart page in a browser. The checkout fields are walked through on a test page, not in Hyvä Checkout.
 - The test that keeps this module's templates inside Hyvä's Tailwind build now covers templates at any folder depth, and checks both styles of CSS comment.
 

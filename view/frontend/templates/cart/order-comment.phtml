@@ -518,7 +518,7 @@ $saveError = (string) __('Could not save. Please try again.');
         <span x-show="saving" x-cloak class="text-xs text-gray-600"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
         <span x-show="saved" x-cloak class="text-xs text-green-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
         <span x-show="cut" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Saved, but part of your comment could not be kept. Please check it.')) ?></span>
-        <span x-show="restored" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('This is your saved comment. If you just entered something else, please enter it again.')) ?></span>
+        <span x-show="restored" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('The field shows what is saved in your cart. If you just entered something else, please enter it again.')) ?></span>
         <span x-show="error" x-cloak x-text="message" class="text-xs text-red-600"><?= $escaper->escapeHtml($saveError) ?></span>
         <span class="text-xs" aria-hidden="true">&nbsp;</span>
     </div>
