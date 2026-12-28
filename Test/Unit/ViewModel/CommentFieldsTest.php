@@ -37,6 +37,14 @@ class CommentFieldsTest extends TestCase
         self::assertSame([], (new CommentFields())->optionsToShow([]));
     }
 
+    public function testOnlyAnOptionWithAValueCanBeStored(): void
+    {
+        $fields = new CommentFields();
+        self::assertFalse($fields->hasStorableOption([]));
+        self::assertFalse($fields->hasStorableOption([['value' => '', 'label' => 'Ask me'], ['value' => ' ', 'label' => 'x']]));
+        self::assertTrue($fields->hasStorableOption([['value' => '', 'label' => 'Ask me'], ['value' => '0', 'label' => '0']]));
+    }
+
     public function testWhatIsLeftIsCountedAsTheBrowserCounts(): void
     {
         $fields = new CommentFields();

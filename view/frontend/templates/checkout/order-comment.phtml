@@ -46,11 +46,11 @@ if (!$viewModel->isEnabled()) {
 /** @var CommentFields $commentFields */
 $commentFields = $viewModels->require(CommentFields::class);
 
-$dropdownRequired = $viewModel->isDropdownRequired();
 $dropdownLabel    = $viewModel->getDropdownLabel();
 $dropdownPlaceholder = $viewModel->getDropdownPlaceholder();
 $dropdownValues   = $commentFields->optionsToShow($viewModel->getDropdownValues());
 $dropdownEnabled  = $viewModel->isDropdownEnabled() && $dropdownValues !== [];
+$dropdownRequired = $viewModel->isDropdownRequired() && $commentFields->hasStorableOption($dropdownValues);
 $textEnabled      = $viewModel->isTextEnabled();
 $textRequired     = $viewModel->isTextRequired();
 $textLabel        = $viewModel->getTextLabel();

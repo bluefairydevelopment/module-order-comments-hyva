@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- The customer's order page, and the page to print, show the comments in Hyvä's look, above the order information.
+- When the character limit was lowered after a comment was stored, the counter said 0. It now says how many characters the comment is too long.
+- An option without a label shows its value, and an empty row is no longer a blank choice. A dropdown whose options have no value is no longer marked as required.
+- Cart page: a save with a form key that is no longer valid shows the store's own message.
+- The borders of the fields have a contrast of at least 3:1 in Hyvä's default theme.
 - **The order comment fields are now written for stores with a strict Content Security Policy** (no `unsafe-inline`, no `unsafe-eval`, as with Hyvä's `Hyva/default-csp` theme). Under such a policy the browser refused their script and no field appeared, without a message to the merchant. The scripts are now registered with Hyvä, and the templates use only what the CSP build of Alpine.js can read.
 - The fields, their labels, options, limits and current values are part of the page's HTML. They no longer wait for a script to appear.
 - The script of the fields no longer raises an error in the browser's console on every cart and checkout page.
@@ -26,6 +31,8 @@
 - Checkout: a comment that is still being saved when the checkout opens is no longer cleared by the empty field there. Only a field the shopper changed at the checkout is sent. One that was cleared is sent as empty. So is an option from the cart that the store no longer offers. One exception: with a version of Order Comments for Magento 2 that does not know the new payment attribute `order_comment_offered`, an empty required field is always sent. It then still clears a comment that was saved too late, and the shopper is asked to fill in the field.
 
 ### Changed
+- The text area no longer has a placeholder. Its label says what it is for.
+- The templates use only classes that the stylesheet of Hyvä's default theme has as delivered.
 - Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.
 - Cart page: only the fields the shopper changed are sent with a save. The cart keeps its value for the others, also for a field that is switched off.
 - Cart page: when the page has loaded, the fields show the text and the option the cart has. Older ones that the browser puts back into the fields, before the shopper has clicked or pressed a key, are not kept and not saved, and the page says: "The field shows what is saved in your cart. If you just entered something else, please enter it again." This undoes only the first such change of each field, and only until one second after the page has loaded, so that voice control can still enter a comment. When the shopper picks an option or changes the text of the cart while the page is still loading, that is kept and saved.
@@ -35,6 +42,7 @@
 - The package no longer contains the repository's `.gitignore`.
 
 ### Tests
+- The check before a release tag accepts only a recorded result of the test server, for exactly the files and the version that are tagged.
 - The browser walkthrough puts its made-up product into Magento's indexes itself, and stops at once when it cannot be bought or the comment fields are not in the cart. It also stops after three failed tests.
 - The walkthrough reads from the page itself that a comment is sent on leaving, before the next page is asked for. The page can send it a second time on its way out.
 - For the page that Magento caches, the walkthrough uses the customer service page. Magento does not cache the contact page. In the strict theme it does not judge the scripts of that page, which Magento itself serves without their hashes.
@@ -79,7 +87,7 @@ Follows the core package, `BlueFairy_OrderComments` 1.2.1. The Hyvä fields carr
 ## 1.1.0 — 2026-09-10
 
 ### Added
-- `composer.json`: a `suggest` for `hyva-themes/magento2-hyva-checkout`, naming it as required for the CHECKOUT comment fields specifically. That package is what defines `hyva.checkout.payment.method.list`, the block this module's checkout layout targets; without it Magento silently ignores the reference and no fields appear at checkout, with no error anywhere. The cart-page integration needs only `hyva-themes/magento2-theme-module`. Declaring it makes an optional dependency visible instead of leaving half the package inert for reasons a merchant cannot see
+- `composer.json`: a `suggest` for `hyva-themes/magento2-hyva-checkout`, naming it as required for the CHECKOUT comment fields specifically. This module's checkout layout adds the fields to the block `hyva.checkout.payment.method.list`. In a checkout without that block Magento ignores the reference and no fields appear, with no error. The cart-page integration needs only `hyva-themes/magento2-theme-module`. Declaring it makes an optional dependency visible instead of leaving half the package inert for reasons a merchant cannot see
 
 ### Fixed
 - `view/frontend/layout/checkout_cart_index.xml` and `checkout_index_index.xml` are renamed to **`hyva_checkout_cart_index.xml`** and **`hyva_checkout_index_index.xml`**. A layout file under `view/frontend/layout/` merges into **every** frontend theme, not only Hyvä ones, and `checkout.cart.form.before` exists in the core Luma cart layout as well as the Hyvä one — so on a store serving a second, non-Hyvä store view this package rendered an Alpine template into a theme with no Alpine to interpret `x-data`: a comment box that looks present and does nothing, with no error anywhere. `Hyva\Theme\Observer\AddLayoutHandles` adds the `hyva_`-prefixed handle only when a Hyvä theme is active, so the prefix is what makes the file unreachable from a non-Hyvä theme; it is the usual way to scope a Hyvä layout file. The obvious alternative — passing `Hyva\Theme\Service\CurrentTheme` as a layout argument — is not available and must not be reintroduced: layout arguments are constructed during layout generation and resolving the design theme there re-enters it and 500s the page

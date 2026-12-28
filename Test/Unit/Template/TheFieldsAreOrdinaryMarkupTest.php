@@ -216,6 +216,25 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
     }
 
     /**
+     * Choosing a row without a value stores nothing, so with only such rows nobody could fill the field in.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testADropdownWithoutAnOptionToStoreIsNotRequired(string $template): void
+    {
+        foreach (['' => 0, 'ask' => 1] as $value => $expected) {
+            $page = $this->page($this->render($template, [
+                'isDropdownRequired' => true,
+                'getDropdownValues' => [['value' => $value, 'label' => 'Ask me']],
+            ]));
+            self::assertSame(1, $page->query('//select')->length);
+            self::assertSame($expected, $page->query('//select[@required]')->length);
+        }
+    }
+
+    /**
      * The label says what the field is for. A text in the field is gone with the first key, and is hard to read.
      *
      * @dataProvider bothTemplates

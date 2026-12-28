@@ -44,6 +44,26 @@ class CommentFields implements ArgumentInterface
     }
 
     /**
+     * Whether one of the options can be stored with the order.
+     *
+     * A row without a value is shown when it has a label, but choosing it stores nothing. With only such rows a
+     * required dropdown could never be filled in.
+     *
+     * @param array<int, array{value: string, label: string}> $options as from optionsToShow()
+     * @return bool
+     */
+    public function hasStorableOption(array $options): bool
+    {
+        foreach ($options as $option) {
+            if (trim($option['value']) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * How many characters can still be typed, counted as the browser counts for maxlength.
      *
      * A line break is one character there, and one such as an emoji is two.
