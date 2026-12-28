@@ -47,10 +47,15 @@ checkout: see `--base`.
 Each of the tests in the first two files ends with: no error in the browser's console, no refused script, no answer that is an error.
 `specs/watching.spec.js` plants an inline script and an error, and shows that both would have been noticed.
 
-**Luma**, `specs/luma.spec.js`: a Luma cart has the fields of the base module and not these.
+**Luma**, `specs/luma.spec.js`:
 
-That is 19 tests in each of the four Hyvä themes and 1 in Luma, and the 5 with orders in the two Hyvä themes without
-the caches and in Luma: 92.
+1. A Luma cart has the fields of the base module and not these.
+2. With Order Comments switched off, the checkout has no comment fields and the order is sent without a comment, although
+   each field keeps its own Yes. Switched on, the same checkout has both.
+3. A comment that starts with an empty line keeps it after a reload. For Hyvä that is part of test 10 of the cart page.
+
+That is 19 tests in each of the four Hyvä themes and 3 in Luma, and the 5 with orders in the two Hyvä themes without
+the caches and in Luma: 94.
 
 ## The checkout fields are not tested inside Hyvä Checkout
 
@@ -85,7 +90,7 @@ would get, runs the tests, copies the record back and drops the store. The recor
 `summary.txt`, `report/` (Playwright's report and `results.json`), `screenshots/` (`<spec>-<step>-<theme>.png`) and
 `log.txt`.
 
-The exit status is 0 only when all 92 tests ran, passed and have a picture, and the store is gone again. A new test
+The exit status is 0 only when all 94 tests ran, passed and have a picture, and the store is gone again. A new test
 changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
 the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
 Look at the pictures. A test sees that a text is there, not that it is readable. The store has the stylesheet Hyvä

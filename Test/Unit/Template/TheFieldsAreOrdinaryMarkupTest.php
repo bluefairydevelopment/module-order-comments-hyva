@@ -152,13 +152,13 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
             $colours[] = $colour[0] ?? '';
         }
         self::assertSame(
-            ['text-gray-600', 'text-gray-600', 'text-green-700', 'text-red-600', 'text-red-600'],
+            ['text-gray-600', 'text-gray-600', 'text-green-700', 'text-red-600', 'text-red-600', 'text-red-600'],
             $colours
         );
     }
 
     /**
-     * The four messages belong to the panel. A store with one field shows them too.
+     * The five messages belong to the panel. A store with one field shows them too.
      */
     public function testEitherFieldAloneHasTheStatusMessages(): void
     {
@@ -175,6 +175,7 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
                     'saving' => 'Saving...',
                     'saved' => 'Saved',
                     'cut' => 'Saved, but part of your comment could not be kept. Please check it.',
+                    'restored' => 'This is your saved comment. If you just entered something else, please enter it again.',
                     'error' => 'Could not save. Please try again.',
                 ],
                 $messages,

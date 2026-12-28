@@ -2,7 +2,7 @@
 const { test, expect } = require('@playwright/test');
 const { configure, useTheme, commentOfOrder, holdSaves } = require('../lib/store');
 const { SAVE, watch, expectClean, fillCart, openCart, write, pick, picture } = require('../lib/shopper');
-const { openCheckout, textItCameWith, goToPayment, placeOrder } = require('../lib/checkout');
+const { makeFiles, openCheckout, textItCameWith, goToPayment, placeOrder } = require('../lib/checkout');
 
 /*
  * What the shopper is told is what the store has, and what they entered is on the order. In Luma and in Hyvä: the cart
@@ -16,12 +16,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(900_000);
     await useTheme(testInfo.project.name);
     configure();
-    // In developer mode Magento makes the files of the checkout when they are first asked for.
-    const page = await browser.newPage();
-    await fillCart(page);
-    await page.goto('/checkout/');
-    await page.waitForLoadState('networkidle', { timeout: 300_000 });
-    await page.close();
+    await makeFiles(browser);
 });
 
 /** A cart with the product in it, and the comment fields of its page. */

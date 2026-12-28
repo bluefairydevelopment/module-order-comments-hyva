@@ -63,8 +63,9 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 /**
  * A page with the template's component on it. `fields` maps the names of the fields that are switched on to
  * [value, limit, is required]. Before Alpine starts, the browser puts `restored` into them without an event, and
- * `early` is entered with the events of a shopper; then `beforeStart` runs. Time stands still until clock.pass() is
- * called, and a request waits until the test answers it.
+ * `early` is entered with the events of a shopper; then `beforeStart` runs. The page has loaded at
+ * `loadEventEnd`, or not yet. Time stands still until clock.pass() is called, and a request waits until the test
+ * answers it.
  */
 function open(
     template,
@@ -75,7 +76,8 @@ function open(
         restored = {},
         early = {},
         beforeStart = () => {},
-        navigator = { userActivation: { hasBeenActive: true } }
+        navigator = { userActivation: { hasBeenActive: true } },
+        loadEventEnd = 0
     } = {}
 ) {
     const listeners = {};
@@ -142,7 +144,12 @@ function open(
                     fail: () => reject(new TypeError('Failed to fetch'))
                 });
             }),
-        performance: { now: () => now },
+        performance: {
+            now: () => now,
+            // As in a browser, 0 until the page has loaded.
+            getEntriesByType: (type) =>
+                type === 'navigation' ? [{ loadEventEnd: now >= loadEventEnd ? loadEventEnd : 0 }] : []
+        },
         setTimeout: (run, ms) => {
             timers.set(nextTimer, { run, at: now + ms });
             return nextTimer++;
@@ -217,7 +224,7 @@ function open(
             clock.pass(300);
         },
         status() {
-            return ['saving', 'saved', 'cut', 'error'].filter((name) => this.component[name]).join(' ');
+            return ['saving', 'saved', 'cut', 'restored', 'error'].filter((name) => this.component[name]).join(' ');
         },
         /** Hyvä puts a new cart on the page. A store without a strict policy runs its scripts again. */
         replace(shown, { runsScripts = false, options } = {}) {
@@ -364,7 +371,11 @@ test('cart: the value of the store takes the place of what the browser put back,
     assert.equal(page.component.remainingChars, 110);
     assert.equal(page.field(DROPDOWN).value, 'door');
     assert.equal(without.field(DROPDOWN).value, '');
-    for (const { component, dispatch, clock, requests } of [page, without]) {
+    assert.equal(cart().status(), '', 'nothing was put back');
+    for (const shown of [page, without]) {
+        const { component, dispatch, clock, requests } = shown;
+
+        assert.equal(shown.status(), 'restored');
         component.onFieldLeft();
         clock.pass(800);
         dispatch('beforeunload');
@@ -412,14 +423,16 @@ test('cart: a change nobody made, as when Firefox opens a closed tab again, is u
         assert.equal(page.field(TEXT).value, 'Ring twice.');
         assert.equal(page.component.remainingChars, 109);
         page.component.onFieldLeft();
-        page.clock.pass(800);
+        page.clock.pass(60_000);
         page.dispatch('beforeunload');
         assert.equal(page.requests.length, 0);
+        assert.equal(page.status(), 'restored', 'until the next edit');
     }
 
     // From the first click or key on, a change is the shopper's.
     navigator.userActivation.hasBeenActive = true;
     after.type('Ring once.');
+    assert.equal(after.status(), '');
     after.clock.pass(800);
     assert.deepEqual(after.requests[0].sent, { form_key: 'key-of-the-shopper', [TEXT]: 'Ring once.' });
 });
@@ -438,6 +451,51 @@ test('cart: only the first change of a field without a click or key is undone, f
     assert.equal(page.field(DROPDOWN).value, '', 'the first change of this field');
     page.clock.pass(800);
     assert.deepEqual(page.requests[0].sent, { form_key: 'key-of-the-shopper', [TEXT]: 'Ring twice.' });
+});
+
+test("cart: a second after the page has loaded, an entry without a click or key is the shopper's", () => {
+    const options = { navigator: { userActivation: { hasBeenActive: false } }, loadEventEnd: 5000 };
+    const [soon, later] = [cart(options), cart(options)];
+
+    soon.clock.pass(5999);
+    soon.type('Ring twice.');
+    assert.equal(soon.field(TEXT).value, '');
+    assert.equal(soon.status(), 'restored');
+
+    later.clock.pass(6000);
+    later.type('Ring twice.');
+    assert.equal(later.field(TEXT).value, 'Ring twice.');
+    assert.equal(later.status(), '');
+    later.clock.pass(800);
+    assert.equal(later.requests[0].sent[TEXT], 'Ring twice.');
+});
+
+test('cart: an event that changes nothing is not an undone entry', () => {
+    const page = cart({ navigator: { userActivation: { hasBeenActive: false } } });
+
+    page.type('');
+    assert.equal(page.status(), '');
+    page.type('Old text.');
+    assert.equal(page.status(), 'restored', 'the first change is still undone');
+});
+
+test('cart: that one field was undone is still said when the other one has been saved', async () => {
+    const page = open(
+        'cart',
+        { [DROPDOWN]: [''], [TEXT]: ['Ring twice.', 120] },
+        { restored: { [DROPDOWN]: 'neighbour' }, early: { [TEXT]: 'Ring once.' } }
+    );
+
+    assert.equal(page.field(DROPDOWN).value, '');
+    assert.equal(page.field(TEXT).value, 'Ring once.');
+    assert.equal(page.status(), 'restored');
+    page.clock.pass(800);
+    assert.equal(page.status(), 'saving');
+    page.requests[0].answer({ success: true, [TEXT]: 'Ring once.' });
+    await settle();
+    assert.equal(page.status(), 'restored');
+    page.type('Ring.');
+    assert.equal(page.status(), '');
 });
 
 test("cart: what the browser put back does not become the shopper's by a click before Alpine has started", () => {

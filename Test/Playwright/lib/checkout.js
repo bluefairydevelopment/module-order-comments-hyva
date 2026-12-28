@@ -1,5 +1,6 @@
 // @ts-check
 const { expect } = require('@playwright/test');
+const { fillCart } = require('./shopper');
 
 /*
  * A guest in Luma's checkout, which a Hyvä theme without a checkout of its own gets too. Knockout draws a control and
@@ -20,6 +21,15 @@ const nothingLoads = (page) => expect(page.locator('.loading-mask:visible')).toH
 /** Wait until this is true in the page. A script that has not been loaded yet is an error in it, and not the end. */
 const until = (page, message, check) =>
     expect.poll(() => page.evaluate(check).catch(String), { message, timeout: 60_000 }).toBe(true);
+
+/** In developer mode Magento makes the files of the checkout when they are first asked for. */
+async function makeFiles(browser) {
+    const page = await browser.newPage();
+    await fillCart(page);
+    await page.goto('/checkout/');
+    await page.waitForLoadState('networkidle', { timeout: 300_000 });
+    await page.close();
+}
 
 async function openCheckout(page) {
     await page.goto('/checkout/');
@@ -112,4 +122,4 @@ async function placeOrder(page) {
     return { thanks, number: String(/Your order # is:\s*(\d+)/.exec(await thanks.innerText())?.[1]) };
 }
 
-module.exports = { openCheckout, textItCameWith, orderWith, goToPayment, placeOrder };
+module.exports = { makeFiles, openCheckout, textItCameWith, orderWith, goToPayment, placeOrder };
