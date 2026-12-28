@@ -7,6 +7,8 @@ const {
     watch,
     expectClean,
     fillCart,
+    noteLeaving,
+    expectSentOnLeaving,
     openFields,
     fieldsAreShown,
     fieldsAreReady,
@@ -123,15 +125,11 @@ test('4 an error page instead of an answer says so too @M2MAP-887', async ({ pag
 
 test('5 a shopper who leaves right after typing finds the comment again @M2MAP-887', async ({ page }, testInfo) => {
     const problems = await watch(page);
+    await noteLeaving(page);
     const fields = await cartOf(page, testInfo);
-    const asked = [];
-    page.on('request', (request) => asked.push(request.url()));
     await write(fields, TEXT);
     await page.goto(CACHED_PAGE);
-    const save = asked.findIndex((url) => SAVE.test(url));
-    const next = asked.indexOf(new URL(CACHED_PAGE, page.url()).href);
-    expect(save, 'the comment was sent').toBeGreaterThanOrEqual(0);
-    expect(save, 'before the browser asked for the next page').toBeLessThan(next);
+    await expectSentOnLeaving(page);
 
     // The browser sends the two in this order. Which one the store finishes first is not certain, because they come on
     // two connections, so the first cart page can still be without the comment.

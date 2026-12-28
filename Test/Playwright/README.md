@@ -93,6 +93,9 @@ would get, runs the tests, copies the record back and drops the store. The recor
 The exit status is 0 only when all tests ran (94, or 32 with `--minify`), passed and have a picture, and the
 store is gone again. A new test changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
 the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
+Before the first test, `rig/can-buy.js` puts the product into a cart and looks for the comment fields there. When that
+fails, the run ends at once and `log.txt` says why. A run also ends after three failed tests; the rest then counts as
+skipped. A `--break` has no such limit.
 Look at the pictures. A test sees that a text is there, not that it is readable. The store has the stylesheet Hyvä
 ships, not one built with this module's templates, so a few distances and colours are missing in them.
 

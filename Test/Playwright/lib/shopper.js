@@ -42,7 +42,10 @@ async function expectClean(page, problems, caused = []) {
     const unexplained = problems.filter((problem) => !caused.some((pattern) => pattern.test(problem)));
     expect(unexplained, 'errors and policy violations on the page').toEqual([]);
     for (const pattern of caused) {
-        expect(problems.join('\n')).toMatch(pattern);
+        expect(
+            problems.some((problem) => pattern.test(problem)),
+            `${pattern} is among: ${problems.join(' | ')}`
+        ).toBe(true);
     }
 }
 
@@ -54,6 +57,32 @@ async function fillCart(page) {
         maxRedirects: 0
     });
     expect(answer.status(), 'the product goes into the cart').toBe(302);
+}
+
+/**
+ * From now on each page notes how far it was in going away when it sent a comment. Playwright hears of a request that
+ * outlives its page at no certain time, so the order it hears of two requests in says nothing.
+ */
+async function noteLeaving(page) {
+    await page.addInitScript(() => {
+        let phase = 'open';
+        for (const name of ['beforeunload', 'pagehide']) {
+            window.addEventListener(name, () => (phase = name), { capture: true });
+        }
+        const send = window.fetch;
+        const kept = 'walkthroughSaves';
+        window.fetch = (...args) => {
+            if (String(args[0]).includes('/cart/saveComment')) {
+                sessionStorage.setItem(kept, `${sessionStorage.getItem(kept) || ''}${phase} `);
+            }
+            return send.apply(window, args);
+        };
+    });
+}
+/** The comment went out once, when the page was asked if it may go: the browser asks for the next one after that. */
+async function expectSentOnLeaving(page) {
+    const saves = await page.evaluate(() => sessionStorage.getItem('walkthroughSaves'));
+    expect(saves, 'the comment was sent before the browser asked for the next page').toBe('beforeunload ');
 }
 
 /** What a shopper sees of the comment fields on this page. */
@@ -229,6 +258,8 @@ module.exports = {
     watch,
     expectClean,
     fillCart,
+    noteLeaving,
+    expectSentOnLeaving,
     fieldsOn,
     openFields,
     openCart,

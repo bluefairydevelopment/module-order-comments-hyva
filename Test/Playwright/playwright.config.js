@@ -29,6 +29,9 @@ const projects = themes.map((name) => {
 
 module.exports = defineConfig({
     testDir: './specs',
+    globalSetup: require.resolve('./rig/can-buy'),
+    // Past this many the rest says nothing new, and others wait for the rig. A break has to fail in many.
+    maxFailures: process.env.UAT_BREAK === '-' ? 3 : 0,
     outputDir: path.join(runDir, 'test-results'),
     forbidOnly: true,
     // One theme after the other: they share one store, and the first test of each sets its theme.

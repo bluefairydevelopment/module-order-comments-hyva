@@ -30,7 +30,7 @@ STORE_DIR=$HOME/shots/$STORE
 PHP=php$(cat "$HOME/.config/bluefairy/php-m$INSTALL") || exit 1
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 DOING='start' SUITE='not started' PACKAGE_TEXT='nothing yet' FINISHED=0 MADE_STORE=0
-export UAT_RIG=$WORK/rig.json E2E_RUN_DIR=$RUN UAT_THEMES=$THEMES UAT_ORDERS=1
+export UAT_RIG=$WORK/rig.json E2E_RUN_DIR=$RUN UAT_THEMES=$THEMES UAT_ORDERS=1 UAT_BREAK=$BREAK
 # These two breaks are about the script of the fields. The orders would say nothing more.
 case $BREAK in old-templates | unregistered) UAT_ORDERS=0 ;; esac
 # The specs ask more of the base module when it is that of --base.

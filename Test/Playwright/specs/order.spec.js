@@ -1,7 +1,18 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
 const { configure, useTheme, commentOfOrder, holdSaves } = require('../lib/store');
-const { SAVE, watch, expectClean, fillCart, openCart, write, pick, picture } = require('../lib/shopper');
+const {
+    SAVE,
+    watch,
+    expectClean,
+    fillCart,
+    noteLeaving,
+    expectSentOnLeaving,
+    openCart,
+    write,
+    pick,
+    picture
+} = require('../lib/shopper');
 const { makeFiles, openCheckout, textItCameWith, goToPayment, placeOrder } = require('../lib/checkout');
 
 /*
@@ -117,23 +128,15 @@ test('4 a comment that was cleared at the checkout is not on the order @M2MAP-11
 test('5 a shopper who goes to the checkout right after typing has the comment on the order @M2MAP-1197', async ({
     page
 }, testInfo) => {
+    await noteLeaving(page);
     const fields = await cartOf(page, testInfo);
-    const asked = [];
-    page.on('request', (request) => asked.push(request.url()));
     await write(fields, TEXT);
-    expect(
-        asked.filter((url) => SAVE.test(url)),
-        'nothing was saved before the shopper left'
-    ).toEqual([]);
     await openCheckout(page);
-    const save = asked.findIndex((url) => SAVE.test(url));
-    const next = asked.findIndex((url) => new URL(url).pathname === '/checkout/');
+    // Not the save that the typing starts after a while, which can still go out while the next page is made.
+    await expectSentOnLeaving(page);
 
     await goToPayment(page);
     const { thanks, number } = await placeOrder(page);
     expect(commentOfOrder({ number }), 'the order has the comment').toEqual({ option: '', text: TEXT });
-    // Not only the save that the typing starts after a while, which can still go out while the next page is made.
-    expect(save, 'the comment was sent').toBeGreaterThanOrEqual(0);
-    expect(save, 'before the browser asked for the checkout').toBeLessThan(next);
     await picture(testInfo, 'ordered-at-once', thanks);
 });
