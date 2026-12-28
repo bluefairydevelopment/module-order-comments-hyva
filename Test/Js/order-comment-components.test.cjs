@@ -40,6 +40,7 @@ function fieldWith(name, value, maxLength, options) {
 
     return {
         name,
+        localName: isDropdown ? 'select' : 'textarea',
         maxLength,
         defaultValue: isDropdown ? undefined : value,
         querySelector: (selector) => {
@@ -60,9 +61,21 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * A page with the template's component on it. `fields` maps the names of the fields that are switched on to
- * [value, limit]. Time stands still until clock.pass() is called, and a request waits until the test answers it.
+ * [value, limit]. Before Alpine starts, the browser puts `restored` into them without an event, and `early` is entered
+ * with the events of a shopper. Time stands still until clock.pass() is called, and a request waits until the test
+ * answers it.
  */
-function open(template, fields, { dataset = {}, alpineIsRunning = false, restored = {}, typedEarly } = {}) {
+function open(
+    template,
+    fields,
+    {
+        dataset = {},
+        alpineIsRunning = false,
+        restored = {},
+        early = {},
+        navigator = { userActivation: { hasBeenActive: true } }
+    } = {}
+) {
     const listeners = {};
     const requests = [];
     const timers = new Map();
@@ -107,6 +120,7 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false, restore
     }
     const context = vm.createContext({
         window,
+        navigator,
         document: { addEventListener: window.addEventListener },
         Alpine,
         hyva: { getFormKey: () => 'key-of-the-shopper' },
@@ -126,7 +140,7 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false, restore
                     fail: () => reject(new TypeError('Failed to fetch'))
                 });
             }),
-        Date: { now: () => now },
+        performance: { now: () => now },
         setTimeout: (run, ms) => {
             timers.set(nextTimer, { run, at: now + ms });
             return nextTimer++;
@@ -146,18 +160,20 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false, restore
     assert.equal(names.length, 1, 'one component expected');
 
     /** Alpine starts the component on a panel with these fields. */
-    function start(shown, options = ['', 'door', 'neighbour'], putBack = {}, typed = undefined) {
+    function start(shown, options = ['', 'door', 'neighbour'], putBack = {}, entered = {}) {
         const component = registered[names[0]]();
         const elements = Object.entries(shown).map(([name, [value, maxLength = -1]]) =>
             fieldWith(name, value, maxLength, options)
         );
 
         elements.filter(({ name }) => name in putBack).forEach((field) => (field.value = putBack[field.name]));
-        if (typed !== undefined) {
-            const target = elements.find(({ name }) => name === TEXT);
-
-            dispatch('beforeinput', { target });
-            target.value = typed;
+        for (const target of elements.filter(({ name }) => name in entered)) {
+            if (target.localName === 'textarea') {
+                dispatch('beforeinput', { target });
+            }
+            target.value = entered[target.name];
+            // From a text field when the shopper leaves it.
+            dispatch('change', { target });
         }
 
         component.$root = {
@@ -173,7 +189,7 @@ function open(template, fields, { dataset = {}, alpineIsRunning = false, restore
     }
 
     return {
-        ...start(fields, undefined, restored, typedEarly),
+        ...start(fields, undefined, restored, early),
         name: names[0],
         requests,
         clock,
@@ -353,20 +369,64 @@ test('cart: the value of the store takes the place of what the browser put back,
     }
 });
 
-test('cart: a text typed before Alpine has started is kept and saved', () => {
-    const page = open('cart', { [TEXT]: ['Ring.', 120] }, { typedEarly: 'Ring twice.' });
+test('cart: what the shopper enters before Alpine has started is kept and saved', () => {
+    const stored = { [DROPDOWN]: [''], [TEXT]: ['Ring.', 120] };
+    const page = open('cart', stored, { early: { [DROPDOWN]: 'door', [TEXT]: 'Ring twice.' } });
 
+    assert.equal(page.field(DROPDOWN).value, 'door');
     assert.equal(page.field(TEXT).value, 'Ring twice.');
     assert.equal(page.component.remainingChars, 109);
     page.clock.pass(800);
-    assert.equal(page.requests[0].sent[TEXT], 'Ring twice.');
+    assert.equal(page.requests.length, 1);
+    assert.deepEqual(page.requests[0].sent, {
+        form_key: 'key-of-the-shopper',
+        [DROPDOWN]: 'door',
+        [TEXT]: 'Ring twice.'
+    });
 
     // Typed into old text the browser had put back: the store's text wins.
-    const old = open('cart', { [TEXT]: ['Ring.', 120] }, { restored: { [TEXT]: 'Old.' }, typedEarly: 'Old text.' });
+    const old = open('cart', stored, { restored: { [TEXT]: 'Old.' }, early: { [TEXT]: 'Old text.' } });
 
     assert.equal(old.field(TEXT).value, 'Ring.');
     old.dispatch('beforeunload');
     assert.equal(old.requests.length, 0);
+});
+
+test('cart: a change nobody made, as when Firefox opens a closed tab again, is undone and not sent', () => {
+    const stored = { [DROPDOWN]: ['door'], [TEXT]: ['Ring twice.', 120] };
+    const nobody = () => ({ userActivation: { hasBeenActive: false } });
+    const before = open('cart', stored, {
+        navigator: nobody(),
+        early: { [DROPDOWN]: 'neighbour', [TEXT]: 'Old text.' }
+    });
+    const navigator = nobody();
+    const after = open('cart', stored, { navigator });
+
+    after.pick('neighbour');
+    after.type('Old text.');
+    for (const page of [before, after]) {
+        assert.equal(page.field(DROPDOWN).value, 'door');
+        assert.equal(page.field(TEXT).value, 'Ring twice.');
+        assert.equal(page.component.remainingChars, 109);
+        page.component.onFieldLeft();
+        page.clock.pass(800);
+        page.dispatch('beforeunload');
+        assert.equal(page.requests.length, 0);
+    }
+
+    // From the first click or key on, a change is the shopper's.
+    navigator.userActivation.hasBeenActive = true;
+    after.type('Ring once.');
+    after.clock.pass(800);
+    assert.deepEqual(after.requests[0].sent, { form_key: 'key-of-the-shopper', [TEXT]: 'Ring once.' });
+});
+
+test("cart: in a browser that does not tell whether somebody was there, a change is the shopper's", () => {
+    const page = cart({ navigator: {} });
+
+    page.type('Ring twice.');
+    page.clock.pass(800);
+    assert.equal(page.requests[0].sent[TEXT], 'Ring twice.');
 });
 
 test('cart: a line break is sent as one character', () => {
@@ -404,6 +464,20 @@ test('cart: a save that worked says so for two seconds', async () => {
     assert.equal(page.status(), 'saved');
     page.clock.pass(1);
     assert.equal(page.status(), '');
+});
+
+test('cart: "Saved" goes away as soon as the shopper changes a field again', async () => {
+    for (const again of [(page) => page.type('R'), (page) => page.pick('neighbour')]) {
+        const page = cart();
+
+        page.choose('door');
+        page.requests[0].answer({ success: true });
+        await settle();
+        assert.equal(page.status(), 'saved');
+        again(page);
+        assert.equal(page.status(), '');
+        assert.equal(page.requests.length, 1);
+    }
 });
 
 const FAILURES = {
@@ -658,6 +732,35 @@ for (const runsScripts of [false, true]) {
         assert.equal(page.requests[1].sent[DROPDOWN], 'door');
     });
 }
+
+test('cart: HTML from before the last save is also known by a text that came from another tab', async () => {
+    const page = cart();
+    const other = { [DROPDOWN]: [''], [TEXT]: ['From the other tab.', 120] };
+
+    page.replace(other);
+    page.type('Ring twice.');
+    page.component.onFieldLeft();
+    page.requests[0].answer({ success: true });
+    await settle();
+    page.replace(other);
+    assert.equal(page.field(TEXT).value, 'Ring twice.');
+});
+
+test('cart: how long HTML can be old counts from the answer of the store', async () => {
+    const page = cart();
+
+    page.type('Ring twice.');
+    page.component.onFieldLeft();
+    page.clock.pass(15_000);
+    page.requests[0].answer({ success: true });
+    await settle();
+    page.clock.pass(19_999);
+    page.replace({ [DROPDOWN]: [''], [TEXT]: ['', 120] });
+    assert.equal(page.field(TEXT).value, 'Ring twice.');
+    page.clock.pass(1);
+    page.replace({ [DROPDOWN]: [''], [TEXT]: ['', 120] });
+    assert.equal(page.field(TEXT).value, '');
+});
 
 test('cart: a text the store kept shorter is shown as the store has it, and nothing is sent', async () => {
     const page = cart();

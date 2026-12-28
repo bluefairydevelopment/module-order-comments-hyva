@@ -8,10 +8,13 @@ const {
     expectClean,
     fillCart,
     openFields,
+    fieldsAreShown,
     fieldsAreReady,
     expectValues,
+    write,
+    pick,
     typeAndSee,
-    holdSaves,
+    hold,
     keepSaved,
     pictureOfSaved,
     picture
@@ -46,8 +49,8 @@ test('1 the shopper picks an option, types a comment and finds both again @M2MAP
 
     const height = async () => (await fields.panel.boundingBox())?.height;
     const before = await height();
-    const letGo = await holdSaves(page);
-    await fields.option.selectOption({ label: DOOR.label });
+    const letGo = await hold(page, SAVE);
+    await pick(fields, DOOR.label);
     await expect(fields.saving).toBeVisible();
     await expect(fields.saved).toBeHidden();
     await picture(testInfo, 'saving', fields.panel, fields.saving);
@@ -71,14 +74,14 @@ test('1 the shopper picks an option, types a comment and finds both again @M2MAP
 test('2 a comment that was cleared stays empty @M2MAP-887', async ({ page }, testInfo) => {
     const problems = await watch(page);
     const fields = await cartOf(page, testInfo);
-    await fields.option.selectOption({ label: DOOR.label });
+    await pick(fields, DOOR.label);
     await expect(fields.saved).toBeVisible();
     await typeAndSee(fields, TEXT);
     await page.reload();
     const filled = await fieldsAreReady(page, testInfo.project.name);
     await expectValues(filled, { ...DOOR, text: TEXT });
 
-    await filled.text.fill('');
+    await write(filled, '');
     await expect(filled.counter).toHaveText('120 characters remaining');
     await expect(filled.saved).toBeVisible();
 
@@ -93,7 +96,7 @@ test('3 a save the store refuses says so, and the next one works @M2MAP-887', as
     const problems = await watch(page);
     const fields = await cartOf(page, testInfo);
     await page.route(SAVE, (route) => route.fulfill({ json: { success: false } }), { times: 1 });
-    await fields.text.fill('Ring once.');
+    await write(fields, 'Ring once.');
     await expect(fields.failed).toBeVisible();
     await expect(fields.saving).toBeHidden();
     await expect(fields.saved).toBeHidden();
@@ -111,7 +114,7 @@ test('4 an error page instead of an answer says so too @M2MAP-887', async ({ pag
     const fields = await cartOf(page, testInfo);
     const errorPage = { status: 500, contentType: 'text/html', body: '<h1>Something went wrong</h1>' };
     await page.route(SAVE, (route) => route.fulfill(errorPage), { times: 1 });
-    await fields.text.fill('Ring once.');
+    await write(fields, 'Ring once.');
     await expect(fields.failed).toBeVisible();
     await expect(fields.saving).toBeHidden();
     await picture(testInfo, 'server-error', fields.panel, fields.failed);
@@ -123,7 +126,7 @@ test('5 a shopper who leaves right after typing finds the comment again @M2MAP-8
     const fields = await cartOf(page, testInfo);
     const asked = [];
     page.on('request', (request) => asked.push(request.url()));
-    await fields.text.fill(TEXT);
+    await write(fields, TEXT);
     await page.goto(CACHED_PAGE);
     const save = asked.findIndex((url) => SAVE.test(url));
     const next = asked.indexOf(new URL(CACHED_PAGE, page.url()).href);
@@ -171,8 +174,8 @@ test('7 a store with only the dropdown shows the messages too @M2MAP-887', async
         await expect(fields.text).toHaveCount(0);
 
         await keepSaved(page);
-        const letGo = await holdSaves(page);
-        await fields.option.selectOption({ label: DOOR.label });
+        const letGo = await hold(page, SAVE);
+        await pick(fields, DOOR.label);
         await expect(fields.saving).toBeVisible();
         letGo();
         await pictureOfSaved(testInfo, 'only-the-dropdown', fields);
@@ -191,7 +194,7 @@ test('8 a save that failed is sent again when the shopper leaves the field @M2MA
     const fields = await cartOf(page, testInfo);
     const refusal = { success: false, message: 'Not <b>now</b>.' };
     await page.route(SAVE, (route) => route.fulfill({ json: refusal }), { times: 1 });
-    await fields.text.fill(TEXT);
+    await write(fields, TEXT);
     // The store's own message, as text.
     const message = fields.panel.getByText(refusal.message, { exact: true });
     await expect(message).toBeVisible();
@@ -236,7 +239,7 @@ test('9 a text typed while the cart updates itself is kept @M2MAP-887', async ({
     await expect(updated.saving).toBeHidden();
     await expect(updated.saved).toBeHidden();
     await keepSaved(page);
-    await updated.option.selectOption({ label: DOOR.label });
+    await pick(updated, DOOR.label);
     await pictureOfSaved(testInfo, 'typed-during-update', updated);
     await page.reload();
     await expectValues(await fieldsAreReady(page, testInfo.project.name), { ...DOOR, text: TEXT });
@@ -248,7 +251,7 @@ test('10 a comment with line breaks comes back whole at the limit @M2MAP-887', a
     const fields = await cartOf(page, testInfo);
     const lines = '\nRing twice.\nThen wait.\n\n';
     const text = lines + 'x'.repeat(119 - lines.length) + '.';
-    await fields.text.fill(text);
+    await write(fields, text);
     await expect(fields.counter).toHaveText('0 characters remaining');
     await expect(fields.saved).toBeVisible();
 
@@ -265,7 +268,7 @@ test('11 a shopper who clicks a link right after typing finds the comment again 
 }, testInfo) => {
     const problems = await watch(page);
     const fields = await cartOf(page, testInfo);
-    await fields.text.fill(TEXT);
+    await write(fields, TEXT);
     // The link to the contact page in Hyvä's footer.
     await page.locator(`a[href$="${CACHED_PAGE}"]`).first().click();
     await page.waitForURL((url) => url.pathname === CACHED_PAGE);
@@ -319,4 +322,28 @@ test('12 a newer comment from another tab is not written over @M2MAP-887', async
     }
     await expectClean(page, problems);
     await expectClean(other, problemsOfOther);
+});
+
+test('13 what a shopper enters while the page is still loading is kept @M2MAP-887', async ({ page }, testInfo) => {
+    const problems = await watch(page);
+    await fillCart(page);
+    const letGo = await hold(page, /\/js\/alpine3[^/]*\.js/);
+    await page.goto(CART, { waitUntil: 'commit' });
+    const early = await fieldsAreShown(page);
+    await pick(early, DOOR.label);
+    await early.text.click();
+    await early.text.pressSequentially(TEXT);
+    expect(await page.evaluate(() => 'Alpine' in window), 'Alpine has started').toBe(false);
+
+    await keepSaved(page);
+    letGo();
+    const fields = await fieldsAreReady(page, testInfo.project.name);
+    await expect(fields.option.locator('option:checked')).toHaveText(DOOR.label);
+    await expect(fields.text).toHaveValue(TEXT);
+    await expect(fields.counter).toHaveText(`${120 - TEXT.length} characters remaining`);
+    await pictureOfSaved(testInfo, 'entered-early', fields);
+
+    await page.reload();
+    await expectValues(await fieldsAreReady(page, testInfo.project.name), { ...DOOR, text: TEXT });
+    await expectClean(page, problems);
 });

@@ -10,7 +10,7 @@
 - Cart page: when a shopper changes something while an earlier save is still running, the newest values are saved last, and the message is about them.
 - Cart page: a comment typed just before the shopper leaves the page is sent before the next page is asked for.
 - Cart page: a comment that could not be saved is no longer forgotten. The message stays, and the comment is sent again with the next change, or when the shopper leaves the field or the page. An error page from the server counts as a failed save.
-- Cart page: a save without an answer counts as failed after 20 seconds, and no longer keeps the next one from being sent.
+- Cart page: a save without an answer counts as failed after 20 seconds.
 - Cart page: when the store says why it refused a comment, for example because the cart has expired, the shopper sees that reason.
 - Cart page: a comment typed while the cart updates itself, for example after a new quantity, no longer disappears.
 - Cart page: a line break counts as one character. A comment with line breaks could lose its end at the character limit, although the page said "Saved".
@@ -18,8 +18,6 @@
 - The counter is announced with the text field, and required fields are marked with an asterisk.
 - Cart page: the counter and the messages have more contrast.
 - The classes of the templates are now also found by Hyvä themes built with Tailwind CSS 3. Rebuild the theme's CSS after the update.
-- The counter no longer jumps when the page has loaded and the comment has an emoji or a line break in it.
-- A line break at the start of a comment is no longer lost.
 - A theme that declares one of the two blocks again without its arguments no longer breaks the page. It shows no fields.
 - The cart block and the checkout block are marked as not cacheable, so that a shopper's comment can never be kept in the full page cache.
 - A dropdown that is switched on and has no options no longer shows an empty panel.
@@ -27,7 +25,8 @@
 ### Changed
 - Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.
 - Cart page: only the fields the shopper changed are sent with a save. The cart keeps its value for the others, also for a field that is switched off.
-- Cart page: after a reload the fields show what the cart has, also when the browser puts older text back into them. That older text is not saved. A comment typed while the page is still loading is kept and saved.
+- Cart page: when the page has loaded, the fields show the text and the option the cart has. Older ones that the browser puts back into the fields, before the shopper has clicked or pressed a key, are not kept and not saved. When the shopper picks an option or changes the text of the cart while the page is still loading, that is kept and saved.
+- Cart page: "Saved" goes away as soon as the shopper changes a field again.
 - The functions `blueFairyOrderComment()` and `blueFairyCartOrderComment()` are no longer global. The Alpine components have the same names, `x-data="blueFairyOrderComment"` and `x-data="blueFairyCartOrderComment"`. A theme that overrides one of the two templates keeps its own copy, which needs the same changes to work under a strict policy.
 - The README and `composer.json` say that the checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them. The README also says what a checkout must have for the fields to appear.
 - The package no longer contains the repository's `.gitignore`.

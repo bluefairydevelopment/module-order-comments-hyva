@@ -63,6 +63,7 @@ function fieldsOn(page) {
     return {
         panel,
         option: panel.locator('select[name="order_comment_dropdown"]'),
+        optionLabel: panel.locator('label[for$="order_comment_dropdown"]'),
         text: panel.locator('textarea[name="order_comment_text"]'),
         counter: panel.getByText('characters remaining'),
         saving: saying('Saving...'),
@@ -78,9 +79,14 @@ async function openFields(page, theme, url, field = 'text') {
     await expectPolicy(response, theme);
     return fieldsAreReady(page, theme, field);
 }
-async function fieldsAreReady(page, theme, field = 'text') {
+/** The fields can be seen. Their script may not have started yet. */
+async function fieldsAreShown(page, field = 'text') {
     const fields = fieldsOn(page);
     await expect(fields[field], 'the comment fields are on the page').toBeVisible();
+    return fields;
+}
+async function fieldsAreReady(page, theme, field = 'text') {
+    const fields = await fieldsAreShown(page, field);
     await expect(fields.panel).toHaveCount(1);
     const hasStarted = async () => {
         const state = await fields.panel.evaluate((element) => Object.keys(element['_x_dataStack']?.[0] || {}));
@@ -114,6 +120,20 @@ async function expectValues(fields, { option, label, text }) {
     await expect(fields.text).toHaveValue(text);
     expect(await fields.text.evaluate((field) => field['defaultValue'])).toBe(text);
     await expect(fields.option.locator('option[selected]')).toHaveCount(option === '' ? 0 : 1);
+}
+
+/*
+ * The fields take a change only from a shopper who has clicked or pressed a key. Playwright's fill() and selectOption()
+ * do neither, so the shopper clicks first. A click on the dropdown itself would open its list, one on its label does
+ * not.
+ */
+async function write(fields, text) {
+    await fields.text.click();
+    await fields.text.fill(text);
+}
+async function pick(fields, label) {
+    await fields.optionLabel.click();
+    await fields.option.selectOption({ label });
 }
 
 /** Write over what is there, key by key, and see the counter follow and the message come when it is saved. */
@@ -156,11 +176,11 @@ async function pictureOfSaved(testInfo, step, fields) {
     await picture(testInfo, step, fields.panel, fields.saved);
 }
 
-/** Keep every save on its way until the returned function is called. The store then answers it. */
-async function holdSaves(page) {
+/** Keep every request for this on its way until the returned function is called. The store then answers it. */
+async function hold(page, url) {
     let letGo = () => {};
     const gate = new Promise((resolve) => (letGo = () => resolve(undefined)));
-    await page.route(SAVE, async (route) => {
+    await page.route(url, async (route) => {
         await gate;
         await route.continue();
     });
@@ -197,10 +217,13 @@ module.exports = {
     fillCart,
     fieldsOn,
     openFields,
+    fieldsAreShown,
     fieldsAreReady,
     expectValues,
+    write,
+    pick,
     typeAndSee,
-    holdSaves,
+    hold,
     keepSaved,
     pictureOfSaved,
     picture

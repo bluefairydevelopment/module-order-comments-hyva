@@ -180,8 +180,7 @@ $charsLeft = max(0, $charLimit - $textLength);
                               aria-describedby="order_comment_text_left"
                           <?php endif; ?>
                           placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"
-                >
-<?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
+                ><?= "\n" . $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
                     <span id="order_comment_text_left" class="order-comment-counter">
                         <span x-text="remainingChars"><?= (int) $charsLeft ?></span>

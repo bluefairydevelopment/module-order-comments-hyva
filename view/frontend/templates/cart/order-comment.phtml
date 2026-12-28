@@ -127,7 +127,7 @@ $saveError = (string) __('Could not save. Please try again.');
     const known = {};
     const savedAt = {};
     const unsaved = new Set();
-    const typedEarly = new Set();
+    const early = new Set();
     let request = null;
     let pauseTimer = null;
     let savedTimer = null;
@@ -136,9 +136,17 @@ $saveError = (string) __('Could not save. Please try again.');
     let panel = null;
     let root = null;
 
-    function enter(field) {
+    function change(field, pause) {
+        if (!isByShopper()) {
+            field.value = renderedIn(field);
+            return;
+        }
         values[field.name] = field.value;
         unsaved.add(field.name);
+        if (status === 'saved') {
+            show('');
+        }
+        saveAfter(pause);
     }
 
     function remember(name, value) {
@@ -153,46 +161,44 @@ $saveError = (string) __('Could not save. Please try again.');
     }
 
     /*
-     * The shopper can type before Alpine has started. Only typing sends beforeinput, not a browser that puts old text
-     * back, and only a change of the store's own text counts.
+     * Firefox opens a closed tab again with its old text, and sends the events of a change for it, also after the page
+     * has loaded. Then nobody has clicked or pressed a key yet. A browser that does not tell gets the benefit of the
+     * doubt.
      */
-    function noteEarlyTyping({ target }) {
-        if (!panel && target.value === renderedIn(target)) {
-            typedEarly.add(target);
+    function isByShopper() {
+        return !navigator.userActivation || navigator.userActivation.hasBeenActive;
+    }
+
+    /*
+     * Before Alpine has started. A text counts only when the shopper changes the store's own: beforeinput comes before
+     * the change, and what is there then can be old text the browser put back.
+     */
+    function noteEarlyChange({ target }) {
+        if (!panel && isByShopper() && (target.localName === 'select' || target.value === renderedIn(target))) {
+            early.add(target);
         }
     }
 
     /*
-     * What the first panel shows: the store's value. Old text the browser put back could replace a newer one of another
-     * tab.
-     */
-    function fillFirst(field) {
-        if (typedEarly.has(field)) {
-            enter(field);
-            saveAfter(TYPING_PAUSE);
-        } else {
-            field.value = renderedIn(field);
-        }
-        values[field.name] = field.value;
-        remember(field.name, renderedIn(field));
-    }
-
-    /*
-     * What a later panel shows. A value that is not saved yet stays, and is on its way already. A value saved moments
-     * ago stays when the HTML has one this page knows, because then the HTML is from before the save. In all other
-     * cases the HTML is right, for example after a change in another tab. Nothing is sent for it.
+     * What a new panel shows. A value that is not saved yet stays, and is on its way already. A value saved moments ago
+     * stays when the HTML has one this page knows, because then the HTML is from before the save. In all other cases
+     * the HTML is right, for example after a change in another tab, and also when the browser put something else into
+     * the field. Nothing is sent for it.
      */
     function fill(field) {
         const { name } = field;
         const rendered = renderedIn(field);
-        const isOld = Date.now() - savedAt[name] < HTML_CAN_BE_OLD_FOR && known[name].has(rendered);
+        const isOld = performance.now() - savedAt[name] < HTML_CAN_BE_OLD_FOR && known[name].has(rendered);
 
-        if (unsaved.has(name) || isOld) {
-            field.value = values[name];
-            if (field.value !== values[name]) {
-                // The store no longer has this option.
-                field.value = rendered;
-            }
+        if (early.has(field)) {
+            change(field, TYPING_PAUSE);
+        }
+        const isKept = unsaved.has(name) || isOld;
+
+        field.value = isKept ? values[name] : rendered;
+        if (isKept && field.value !== values[name]) {
+            // The store no longer has this option.
+            field.value = rendered;
         }
         if (!unsaved.has(name)) {
             values[name] = field.value;
@@ -207,8 +213,8 @@ $saveError = (string) __('Could not save. Please try again.');
     /*
      * One request at a time, so that an older value never arrives after a newer one: the answer sends what has changed
      * since. A page that is being left cannot wait for it, and a request without an answer is given up. Then the store
-     * can have two at once, and takes them in the order they arrive, because Magento lets the requests of one session
-     * wait for each other. Without session locking that order is not certain.
+     * can have two at once. Which one it finishes last is up to the store: with session locking usually the newer one,
+     * without it that is not certain.
      */
     function save(isLeaving) {
         clearTimeout(pauseTimer);
@@ -263,7 +269,7 @@ $saveError = (string) __('Could not save. Please try again.');
         request = null;
         if (answer.success) {
             Object.keys(answered.values).forEach((name) => {
-                savedAt[name] = Date.now();
+                savedAt[name] = performance.now();
                 if (answered.values[name] === values[name]) {
                     unsaved.delete(name);
                 }
@@ -277,7 +283,7 @@ $saveError = (string) __('Could not save. Please try again.');
         }
     }
 
-    // "Saved" goes away by itself. An error stays until the next save starts.
+    // "Saved" goes away by itself, or with the next change. An error stays until the next save starts.
     function show(newStatus, newMessage) {
         clearTimeout(savedTimer);
         status = newStatus;
@@ -303,11 +309,9 @@ $saveError = (string) __('Could not save. Please try again.');
             error: false,
             message: '',
             init() {
-                const isFirst = !panel;
-
                 panel = this;
                 root = this.$root;
-                root.querySelectorAll('select, textarea').forEach(isFirst ? fillFirst : fill);
+                root.querySelectorAll('select, textarea').forEach(fill);
                 this.countChars();
                 updatePanel();
             },
@@ -316,13 +320,11 @@ $saveError = (string) __('Could not save. Please try again.');
                 save(false);
             },
             onOptionChange() {
-                enter(this.$event.target);
-                saveAfter(OPTION_PAUSE);
+                change(this.$event.target, OPTION_PAUSE);
             },
             onTextInput() {
-                enter(this.$event.target);
+                change(this.$event.target, TYPING_PAUSE);
                 this.countChars();
-                saveAfter(TYPING_PAUSE);
             },
             // Without a change since the last save this does nothing. After a failed save it tries again.
             onFieldLeft() {
@@ -357,7 +359,8 @@ $saveError = (string) __('Could not save. Please try again.');
     if (window.Alpine) {
         register();
     } else {
-        document.addEventListener('beforeinput', noteEarlyTyping);
+        document.addEventListener('beforeinput', noteEarlyChange);
+        document.addEventListener('change', noteEarlyChange);
         window.addEventListener('alpine:init', register, { once: true });
     }
 })();
@@ -421,8 +424,7 @@ $saveError = (string) __('Could not save. Please try again.');
                               aria-describedby="cart_order_comment_text_left"
                           <?php endif; ?>
                           placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions or notes for your order...')) ?>"
-                >
-<?= $escaper->escapeHtmlAttr($currentText) ?></textarea>
+                ><?= "\n" . $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
                     <span id="cart_order_comment_text_left" class="text-xs text-gray-600">
                         <span x-text="remainingChars"><?= (int) $charsLeft ?></span>

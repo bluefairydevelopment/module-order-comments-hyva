@@ -9,6 +9,7 @@ const {
     fillCart,
     openFields,
     expectValues,
+    pick,
     typeAndSee,
     picture
 } = require('../lib/shopper');
@@ -33,7 +34,7 @@ async function checkoutFields(page, testInfo) {
     const theme = testInfo.project.name;
     await fillCart(page);
     const cart = await openFields(page, theme, CART);
-    await cart.option.selectOption({ label: DOOR.label });
+    await pick(cart, DOOR.label);
     await expect(cart.saved).toBeVisible();
     await typeAndSee(cart, TEXT);
     return openFields(page, theme, STAND_IN);

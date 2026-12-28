@@ -28,7 +28,7 @@ php -d memory_limit=2G bin/magento setup:di:compile
 php bin/magento cache:flush
 ```
 
-Then rebuild the Hyvä theme's CSS (`npm run build` in the theme's `web/tailwind` directory), so the utility classes this module's templates use are in the compiled stylesheet.
+Then rebuild the Hyvä theme's CSS. Run your theme's build command, for example `npm run build`, in the theme's `web/tailwind` directory, so the utility classes this module's templates use are in the compiled stylesheet.
 
 ---
 
