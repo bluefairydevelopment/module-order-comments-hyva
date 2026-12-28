@@ -62,8 +62,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 /**
  * A page with the template's component on it. `fields` maps the names of the fields that are switched on to
  * [value, limit]. Before Alpine starts, the browser puts `restored` into them without an event, and `early` is entered
- * with the events of a shopper. Time stands still until clock.pass() is called, and a request waits until the test
- * answers it.
+ * with the events of a shopper; then `beforeStart` runs. Time stands still until clock.pass() is called, and a request
+ * waits until the test answers it.
  */
 function open(
     template,
@@ -73,6 +73,7 @@ function open(
         alpineIsRunning = false,
         restored = {},
         early = {},
+        beforeStart = () => {},
         navigator = { userActivation: { hasBeenActive: true } }
     } = {}
 ) {
@@ -160,7 +161,7 @@ function open(
     assert.equal(names.length, 1, 'one component expected');
 
     /** Alpine starts the component on a panel with these fields. */
-    function start(shown, options = ['', 'door', 'neighbour'], putBack = {}, entered = {}) {
+    function start(shown, options = ['', 'door', 'neighbour'], putBack = {}, entered = {}, beforeInit = () => {}) {
         const component = registered[names[0]]();
         const elements = Object.entries(shown).map(([name, [value, maxLength = -1]]) =>
             fieldWith(name, value, maxLength, options)
@@ -184,12 +185,13 @@ function open(
                 return elements;
             }
         };
+        beforeInit();
         component.init();
         return { component, elements };
     }
 
     return {
-        ...start(fields, undefined, restored, early),
+        ...start(fields, undefined, restored, early, beforeStart),
         name: names[0],
         requests,
         clock,
@@ -419,6 +421,41 @@ test('cart: a change nobody made, as when Firefox opens a closed tab again, is u
     after.type('Ring once.');
     after.clock.pass(800);
     assert.deepEqual(after.requests[0].sent, { form_key: 'key-of-the-shopper', [TEXT]: 'Ring once.' });
+});
+
+test('cart: only the first change of a field without a click or key is undone, for voice control', () => {
+    const page = cart({ navigator: { userActivation: { hasBeenActive: false } } });
+
+    page.type('Old text.');
+    page.clock.pass(800);
+    assert.equal(page.field(TEXT).value, '');
+    assert.equal(page.requests.length, 0);
+    page.type('Ring twice.');
+    page.pick('neighbour');
+    assert.equal(page.field(TEXT).value, 'Ring twice.');
+    assert.equal(page.component.remainingChars, 109);
+    assert.equal(page.field(DROPDOWN).value, '', 'the first change of this field');
+    page.clock.pass(800);
+    assert.deepEqual(page.requests[0].sent, { form_key: 'key-of-the-shopper', [TEXT]: 'Ring twice.' });
+});
+
+test("cart: what the browser put back does not become the shopper's by a click before Alpine has started", () => {
+    const navigator = { userActivation: { hasBeenActive: false } };
+    const page = open(
+        'cart',
+        { [DROPDOWN]: ['door'], [TEXT]: ['Ring twice.', 120] },
+        {
+            navigator,
+            early: { [DROPDOWN]: 'neighbour', [TEXT]: 'Old text.' },
+            beforeStart: () => (navigator.userActivation.hasBeenActive = true)
+        }
+    );
+
+    assert.equal(page.field(DROPDOWN).value, 'door');
+    assert.equal(page.field(TEXT).value, 'Ring twice.');
+    page.component.onFieldLeft();
+    page.dispatch('beforeunload');
+    assert.equal(page.requests.length, 0);
 });
 
 test("cart: in a browser that does not tell whether somebody was there, a change is the shopper's", () => {

@@ -128,6 +128,7 @@ $saveError = (string) __('Could not save. Please try again.');
     const savedAt = {};
     const unsaved = new Set();
     const early = new Set();
+    const undone = new Set();
     let request = null;
     let pauseTimer = null;
     let savedTimer = null;
@@ -137,7 +138,8 @@ $saveError = (string) __('Could not save. Please try again.');
     let root = null;
 
     function change(field, pause) {
-        if (!isByShopper()) {
+        if (!isByShopper() && !undone.has(field.name)) {
+            undone.add(field.name);
             field.value = renderedIn(field);
             return;
         }
@@ -162,7 +164,8 @@ $saveError = (string) __('Could not save. Please try again.');
 
     /*
      * Firefox opens a closed tab again with its old text, and sends the events of a change for it, also after the page
-     * has loaded. Then nobody has clicked or pressed a key yet. A browser that does not tell gets the benefit of the
+     * has loaded. Then nobody has clicked or pressed a key yet. Voice control and other aids can enter a text without
+     * either, so only the first such change of a field is undone. A browser that does not tell gets the benefit of the
      * doubt.
      */
     function isByShopper() {
