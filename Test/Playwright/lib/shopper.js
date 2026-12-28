@@ -85,7 +85,8 @@ async function noteLeaving(page) {
  */
 async function expectSentOnLeaving(page) {
     const saves = await page.evaluate(() => sessionStorage.getItem('walkthroughSaves'));
-    expect(saves, 'the comment was sent before the browser asked for the next page').toMatch(/^beforeunload (pagehide )?$/);
+    const firstOnLeaving = /^beforeunload (pagehide )?$/;
+    expect(saves, 'the comment was sent before the browser asked for the next page').toMatch(firstOnLeaving);
 }
 
 /** What a shopper sees of the comment fields on this page. */
