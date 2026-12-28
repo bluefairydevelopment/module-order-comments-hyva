@@ -132,6 +132,8 @@ $saveError = (string) __('Could not save. Please try again.');
     const undone = new Set();
     // What the panel says about a field until the next edit: 'cut' or 'restored'.
     const notices = new Map();
+    // The fields whose last save was cut off by the browser's page cache, until they are edited or saved.
+    const cutOff = new Set();
     let request = null;
     let pauseTimer = null;
     let savedTimer = null;
@@ -144,16 +146,18 @@ $saveError = (string) __('Could not save. Please try again.');
         if (!undone.has(field.name) && isPutBack()) {
             if (field.value !== renderedIn(field)) {
                 field.value = renderedIn(field);
+                undone.add(field.name);
                 sayUndone(field.name);
             }
             return;
         }
+        endCutOff(field.name);
         values[field.name] = field.value;
         unsaved.add(field.name);
         notices.delete(field.name);
         if (status === 'saved' || isNotice()) {
             notices.clear();
-            show('');
+            show(lasting());
         }
         saveAfter(pause);
     }
@@ -192,7 +196,6 @@ $saveError = (string) __('Could not save. Please try again.');
 
     // The field has the comment of the store again. Say so: it can be the shopper's own entry that went.
     function sayUndone(name) {
-        undone.add(name);
         notices.set(name, 'restored');
         if (status !== 'saving') {
             show('restored');
@@ -213,7 +216,7 @@ $saveError = (string) __('Could not save. Please try again.');
      * What a new panel shows. A value that is not saved yet stays, and is on its way already. A value saved moments ago
      * stays when the HTML has one this page knows, because then the HTML is from before the save. In all other cases
      * the HTML is right, for example after a change in another tab, and also when the browser put something else into
-     * the field. Nothing is sent for it.
+     * the field. Nothing is sent for it. A value whose save was cut off stays too, with its error, and is not sent.
      */
     function fill(field) {
         const { name } = field;
@@ -223,7 +226,7 @@ $saveError = (string) __('Could not save. Please try again.');
         if (early.has(field)) {
             change(field, TYPING_PAUSE);
         }
-        const isKept = unsaved.has(name) || isOld;
+        const isKept = unsaved.has(name) || cutOff.has(name) || isOld;
         const isUndone = !isKept && field.value !== rendered;
 
         field.value = isKept ? values[name] : rendered;
@@ -236,6 +239,9 @@ $saveError = (string) __('Could not save. Please try again.');
                 forgetNotice(name);
             }
             values[name] = field.value;
+            if (field.value === rendered) {
+                endCutOff(name);
+            }
         }
         if (isUndone) {
             sayUndone(name);
@@ -309,15 +315,16 @@ $saveError = (string) __('Could not save. Please try again.');
                 savedAt[name] = performance.now();
                 if (answered.values[name] === values[name]) {
                     unsaved.delete(name);
+                    cutOff.delete(name);
                     take(name, answer[name]);
                 }
             });
         }
-        if (!isOutdated) {
+        if (!isOutdated && answer.success) {
+            show(lasting() || 'saved');
+        } else if (!isOutdated) {
             // The store's own message says what is wrong, also when trying again does not help.
-            const notice = [...notices.values()].pop();
-
-            show(answer.success ? notice || 'saved' : 'error', answer.message);
+            show('error', answer.message);
         } else if (pauseTimer === null) {
             send();
         }
@@ -344,9 +351,21 @@ $saveError = (string) __('Could not save. Please try again.');
 
     // The field has another value of the store now, so the message is no longer about what is in it.
     function forgetNotice(name) {
-        if (notices.delete(name) && notices.size === 0 && isNotice()) {
-            status = '';
+        if (notices.delete(name) && isNotice()) {
+            show(lasting());
         }
+    }
+
+    // The field was edited, or the store has its value after all. An error about another field stays.
+    function endCutOff(name) {
+        if (cutOff.delete(name) && status === 'error' && unsaved.size === 0) {
+            show(lasting());
+        }
+    }
+
+    // What there still is to say about the fields when nothing else is shown.
+    function lasting() {
+        return [...notices.values()].pop() || (cutOff.size > 0 ? 'error' : '');
     }
 
     function isNotice() {
@@ -354,7 +373,7 @@ $saveError = (string) __('Could not save. Please try again.');
     }
 
     // "Saved" goes away by itself, or with the next change. That a part was cut, or an entry undone, stays until the
-    // next change, and an error until the next save starts.
+    // next change, and an error until the next save starts. After a save that was cut off it comes back then.
     function show(newStatus, newMessage) {
         clearTimeout(savedTimer);
         status = newStatus;
@@ -432,6 +451,21 @@ $saveError = (string) __('Could not save. Please try again.');
         // The first comes before the request for the next page. Browsers on phones often send only the second.
         window.addEventListener('beforeunload', () => save(true));
         window.addEventListener('pagehide', () => save(true));
+        /*
+         * The page is back from the browser's page cache, as it was left. What was not saved then was sent on leaving.
+         * Sent again, it could replace a newer comment, from the checkout for example. An answer can still come. Until
+         * one says that the comment was saved, the field must not pass for saved.
+         */
+        window.addEventListener('pageshow', (event) => {
+            if (!event.persisted) {
+                return;
+            }
+            unsaved.forEach((name) => cutOff.add(name));
+            unsaved.clear();
+            if (!request) {
+                show(lasting());
+            }
+        });
     };
 
     if (window.Alpine) {

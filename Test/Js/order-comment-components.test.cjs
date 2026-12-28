@@ -470,6 +470,18 @@ test("cart: a second after the page has loaded, an entry without a click or key 
     assert.equal(later.requests[0].sent[TEXT], 'Ring twice.');
 });
 
+test('cart: what was put back before Alpine has started does not use up the one undo of the field', () => {
+    const page = cart({ navigator: { userActivation: { hasBeenActive: false } }, restored: { [TEXT]: 'Old text.' } });
+
+    assert.equal(page.status(), 'restored');
+    page.type('Old text.');
+    assert.equal(page.field(TEXT).value, '', 'the event of the browser is undone too');
+    page.clock.pass(800);
+    assert.equal(page.requests.length, 0);
+    page.type('Ring twice.');
+    assert.equal(page.field(TEXT).value, 'Ring twice.');
+});
+
 test('cart: an event that changes nothing is not an undone entry', () => {
     const page = cart({ navigator: { userActivation: { hasBeenActive: false } } });
 
@@ -638,6 +650,94 @@ test('cart: the message that a part was cut goes away when the cart comes with a
     page.requests[1].answer({ success: true, [DROPDOWN]: 'neighbour' });
     await settle();
     assert.equal(page.status(), 'saved');
+});
+
+test('cart: when the message about one field is over, the one about the other field is shown', async () => {
+    const navigator = { userActivation: { hasBeenActive: true } };
+    const page = cart({ navigator });
+
+    page.type(HTML_TEXT);
+    page.component.onFieldLeft();
+    page.requests[0].answer({ success: true, [TEXT]: 'Deliver ' });
+    await settle();
+    navigator.userActivation.hasBeenActive = false;
+    page.pick('neighbour');
+    assert.equal(page.status(), 'restored');
+    page.replace({ [DROPDOWN]: ['door'], [TEXT]: ['Deliver ', 120] });
+    assert.equal(page.status(), 'cut', 'the text is still a part of what was entered');
+    page.replace({ [DROPDOWN]: ['door'], [TEXT]: ['From the other tab.', 120] });
+    assert.equal(page.status(), '');
+});
+
+/** A comment whose save got no answer, on a page that is back from the browser's page cache. */
+async function cutOff() {
+    const page = cart();
+
+    page.type('Old.');
+    page.dispatch('pagehide');
+    page.requests[0].fail();
+    await settle();
+    page.dispatch('pageshow', { persisted: true });
+    return page;
+}
+
+test('cart: back from the page cache, a comment without an answer is not sent again, nor called saved', async () => {
+    const page = await cutOff();
+
+    page.component.onFieldLeft();
+    assert.equal(page.requests.length, 1, 'not sent when the shopper leaves the field');
+    page.dispatch('beforeunload');
+    page.replace({ [DROPDOWN]: [''], [TEXT]: ['Newer.', 120] });
+    page.clock.pass(60_000);
+    assert.equal(page.requests.length, 1);
+    assert.equal(page.field(TEXT).value, 'Old.');
+    assert.equal(page.status(), 'error');
+    assert.equal(page.component.message, SAVE_ERROR);
+
+    page.replace({ [DROPDOWN]: [''], [TEXT]: ['Old.', 120] });
+    assert.equal(page.status(), '', 'the store has it after all');
+});
+
+test('cart: back from the page cache, the error stays while the other field is saved, until an edit', async () => {
+    const page = await cutOff();
+
+    page.choose('door');
+    assert.deepEqual(page.requests[1].sent, { form_key: 'key-of-the-shopper', [DROPDOWN]: 'door' });
+    page.requests[1].answer({ success: true });
+    await settle();
+    assert.equal(page.status(), 'error', 'the text is not saved');
+    page.type('Newest.');
+    assert.equal(page.status(), '');
+    page.component.onFieldLeft();
+    page.requests[2].answer({ success: true });
+    await settle();
+    assert.equal(page.status(), 'saved');
+});
+
+test('cart: back from the page cache, an answer that comes late still counts', async () => {
+    const page = cart();
+
+    page.type('Ring twice.');
+    page.dispatch('pagehide');
+    page.dispatch('pageshow', { persisted: true });
+    assert.equal(page.status(), 'saving');
+    page.requests[0].answer({ success: true });
+    await settle();
+    assert.equal(page.status(), 'saved');
+    page.clock.pass(2000);
+    assert.equal(page.status(), '');
+});
+
+test('cart: a page that is shown for the first time forgets nothing', async () => {
+    const page = cart();
+
+    page.type('Ring twice.');
+    page.component.onFieldLeft();
+    page.requests[0].fail();
+    await settle();
+    page.dispatch('pageshow', { persisted: false });
+    page.component.onFieldLeft();
+    assert.equal(page.requests.length, 2);
 });
 
 test('cart: an option the store no longer has is not shown as picked, and the shopper is told', async () => {
