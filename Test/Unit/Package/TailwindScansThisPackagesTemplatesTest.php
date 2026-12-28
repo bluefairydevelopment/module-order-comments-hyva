@@ -80,7 +80,7 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
             }
         }
         // A floor, not an exact count: the point is that an empty search space cannot pass.
-        self::assertGreaterThanOrEqual(2, count($templates), 'fewer templates found than this package ships');
+        self::assertGreaterThanOrEqual(3, count($templates), 'fewer templates found than this package ships');
 
         return $templates;
     }

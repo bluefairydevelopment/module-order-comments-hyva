@@ -15,14 +15,16 @@
  * the same utilities elsewhere. That is luck, and it changes the next time the
  * theme's markup changes.
  *
- * Every class in these two templates is written literally in a class="…"
+ * Every class in the templates is written literally in a class="…"
  * attribute — checked, no :class, no x-bind:class, no classList, no template
  * literal — so the glob below is sufficient and no @source inline() entries are
  * needed. A module that composes class names inside Alpine expressions would
  * need them; this module does not.
  *
- * After installing or upgrading this module the merchant must rebuild the
- * theme's CSS (`npm run build` in the theme's web/tailwind directory).
+ * The templates use only utilities that the stylesheet delivered with Hyvä's
+ * default theme has as well, so that theme shows them without a rebuild. A theme
+ * of the merchant's own can lack some of them: after installing or upgrading
+ * this module, rebuild its CSS (`npm run build` in its web/tailwind directory).
  */
 
 @source "../templates/**/*.phtml";

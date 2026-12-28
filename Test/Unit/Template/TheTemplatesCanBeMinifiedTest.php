@@ -69,6 +69,7 @@ class TheTemplatesCanBeMinifiedTest extends TestCase
             }
         }
         $tested = array_map(static fn (array $data): string => self::pathOf($data[0]), self::bothTemplates());
+        $tested[] = self::pathOf('order');
         self::assertEqualsCanonicalizing(array_values($tested), $files);
     }
 
@@ -103,7 +104,31 @@ class TheTemplatesCanBeMinifiedTest extends TestCase
         }
     }
 
-    /** The test above can fail: PHP needs the line breaks of a nowdoc, and the minifier takes them. */
+    /** The section of the order page has no script, and a comment that the minifier takes out. */
+    public function testTheMinifiedOrderPageIsTheSame(): void
+    {
+        $written = (string) file_get_contents(self::pathOf('order'));
+        $minified = $this->minified($written);
+        self::assertStringContainsString("\n// ", $written);
+        self::assertStringNotContainsString("\n// ", $minified, 'the minifier did its work');
+        token_get_all($minified, TOKEN_PARSE);
+
+        $file = (string) tempnam(sys_get_temp_dir(), 'minified');
+        file_put_contents($file, $minified);
+        try {
+            foreach ([['door', "Ring  twice: // \"please\" <b>\n\nThen wait."], [null, 'Ring.'], [null, null]] as $stored) {
+                $labels = ['Delivery preference', 'Order instructions'];
+                self::assertSame(
+                    $this->elementsOf($this->page($this->renderOrder($stored))),
+                    $this->elementsOf($this->page($this->renderOrder($stored, $labels, $file)))
+                );
+            }
+        } finally {
+            unlink($file);
+        }
+    }
+
+    /** The tests above can fail: PHP needs the line breaks of a nowdoc, and the minifier takes them. */
     public function testATemplateWithANowdocCannotBeMinified(): void
     {
         $template = "<?php\n\$text = <<<'end'\nRing twice.\nend;\n?>\n<p><?= \$text ?></p>\n";
@@ -122,6 +147,7 @@ class TheTemplatesCanBeMinifiedTest extends TestCase
             'required' => [['isDropdownRequired' => true, 'isTextRequired' => true], ['neighbour', 'Ring.']],
             'only the dropdown' => [['isTextEnabled' => false], ['door', '']],
             'only the text, without a limit' => [['isDropdownEnabled' => false, 'getCharLimit' => 0], ['', 'Ring.']],
+            'longer than the limit' => [['getCharLimit' => 5], ['', 'Ring twice.']],
             'switched off' => [['isEnabled' => false], ['', '']],
         ];
     }
@@ -153,7 +179,7 @@ class TheTemplatesCanBeMinifiedTest extends TestCase
             }
             $text = match ($element->nodeName) {
                 'textarea' => $element->textContent,
-                'h3', 'label', 'option', 'span' => trim((string) preg_replace('/\s+/', ' ', $element->textContent)),
+                'h2', 'h3', 'dt', 'dd', 'label', 'option', 'span' => trim((string) preg_replace('/\s+/', ' ', $element->textContent)),
                 default => '',
             };
             $elements[] = [$element->nodeName, $attributes, $text];

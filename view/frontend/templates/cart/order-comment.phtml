@@ -13,6 +13,7 @@
 
 declare(strict_types=1);
 
+use BlueFairy\OrderCommentsHyva\ViewModel\CommentFields;
 use Hyva\Theme\ViewModel\HyvaCsp;
 
 /** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider|null $viewModel */
@@ -71,10 +72,13 @@ if (!$viewModel->isEnabled() || !$viewModel->isShowOnCart()) {
     return;
 }
 
+/** @var CommentFields $commentFields */
+$commentFields = $viewModels->require(CommentFields::class);
+
 $dropdownRequired = $viewModel->isDropdownRequired();
 $dropdownLabel    = $viewModel->getDropdownLabel();
 $dropdownPlaceholder = $viewModel->getDropdownPlaceholder();
-$dropdownValues   = $viewModel->getDropdownValues();
+$dropdownValues   = $commentFields->optionsToShow($viewModel->getDropdownValues());
 $dropdownEnabled  = $viewModel->isDropdownEnabled() && $dropdownValues !== [];
 $textEnabled      = $viewModel->isTextEnabled();
 $textRequired     = $viewModel->isTextRequired();
@@ -88,12 +92,8 @@ if (!$dropdownEnabled && !$textEnabled) {
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
-// Counted as the browser counts: a line break is one character, and one such as an emoji is two.
-$textLength = intdiv(
-    strlen((string) mb_convert_encoding(str_replace("\r\n", "\n", $currentText), 'UTF-16LE', 'UTF-8')),
-    2
-);
-$charsLeft = max(0, $charLimit - $textLength);
+$charsLeft    = $commentFields->charactersLeft($currentText, $charLimit);
+$charsTooMany = $commentFields->charactersTooMany($currentText, $charLimit);
 
 $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
 $saveError = (string) __('Could not save. Please try again.');
@@ -141,6 +141,8 @@ $saveError = (string) __('Could not save. Please try again.');
     let message = '';
     let panel = null;
     let root = null;
+    // The field the shopper is in, also when Hyvä has just taken it off the page.
+    let focused;
 
     function change(field, pause) {
         if (!undone.has(field.name) && isPutBack()) {
@@ -249,6 +251,33 @@ $saveError = (string) __('Could not save. Please try again.');
         remember(name, rendered);
     }
 
+    /*
+     * Hyvä replaces the fields when the cart changes, and the browser then puts the focus nowhere. A shopper who was in
+     * one of them goes on in the new one, at the same place in the text. Nobody else gets the focus: not a shopper who
+     * had left the field, nor one who is in another part of the page by now.
+     */
+    function keepFocus() {
+        const left = focused;
+        const isLost = left && !left.isConnected && document.activeElement === document.body;
+        const field = isLost ? root.querySelector(`[name="${left.name}"]`) : null;
+
+        if (field) {
+            field.focus({ preventScroll: true });
+            if (field.localName === 'textarea') {
+                field.setSelectionRange(left.selectionStart, left.selectionEnd, left.selectionDirection);
+            }
+        }
+        focused = [...root.querySelectorAll('select, textarea')].find((ours) => ours === document.activeElement);
+    }
+
+    // Some browsers also say "blur" for a field that is being taken off the page, or when the shopper goes to another
+    // window. Only one that is still there, and no longer has the focus, was left.
+    function forgetFocus() {
+        if (focused && focused.isConnected && document.activeElement !== focused) {
+            focused = undefined;
+        }
+    }
+
     function hasNews() {
         return [...unsaved].some((name) => !request || request.values[name] !== values[name]);
     }
@@ -290,6 +319,8 @@ $saveError = (string) __('Could not save. Please try again.');
 
         fetch(root.dataset.saveUrl, {
             method: 'POST',
+            // Without this Magento answers a form key that is no longer valid with another page, not with our message.
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
             body: body,
             signal: controller.signal,
             keepalive: body.toString().length <= KEEPALIVE_LIMIT
@@ -396,6 +427,9 @@ $saveError = (string) __('Could not save. Please try again.');
     function blueFairyCartOrderComment() {
         return {
             remainingChars: 0,
+            isTooLong: false,
+            isWithinLimit: true,
+            tooLongMessage: '',
             saving: false,
             saved: false,
             cut: false,
@@ -411,6 +445,7 @@ $saveError = (string) __('Could not save. Please try again.');
                     .forEach(fill);
                 this.countChars();
                 updatePanel();
+                keepFocus();
             },
             // Alpine calls this for the old panel before init() of the new one.
             destroy() {
@@ -426,13 +461,25 @@ $saveError = (string) __('Could not save. Please try again.');
             // Without a change since the last save this does nothing. After a failed save it tries again.
             onFieldLeft() {
                 save(false);
+                // When the browser is done with what took the focus away.
+                Promise.resolve().then(forgetFocus);
+            },
+            onFieldEntered() {
+                focused = this.$event.target;
             },
             countChars() {
                 const text = this.$root.querySelector('[name="order_comment_text"]');
 
-                if (text && text.maxLength > 0) {
-                    this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                if (!text || text.maxLength <= 0) {
+                    return;
                 }
+                // The store counts an emoji as one character, the browser as two. The store's count is the limit.
+                const excess = text.value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '_').length - text.maxLength;
+
+                this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                this.isTooLong = excess > 0;
+                this.isWithinLimit = !this.isTooLong;
+                this.tooLongMessage = this.isTooLong ? this.$root.dataset.tooLong.replace('%1', excess) : '';
             }
         };
     }
@@ -482,12 +529,14 @@ $saveError = (string) __('Could not save. Please try again.');
 <div x-data="blueFairyCartOrderComment"
      data-save-url="<?= $escaper->escapeUrl($saveUrl) ?>"
      data-save-error="<?= $escaper->escapeHtmlAttr($saveError) ?>"
-     class="bluefairy-order-comment mt-6 mb-6 p-5 bg-white border border-gray-300 rounded-lg">
+     data-too-long="<?= $escaper->escapeHtmlAttr(__('Your comment is %1 character(s) too long. Please shorten it.')) ?>"
+     class="bluefairy-order-comment mt-6 mb-6 p-4 bg-white border border-gray-300 rounded-lg">
 
     <h3 class="text-lg font-semibold text-gray-800 mb-3">
         <?= $escaper->escapeHtml(__('Order Comments')) ?>
     </h3>
 
+    <?php /* border-current is the colour of the text in the field. Hyvä's own gray-400 has 2.6:1 on white. */ ?>
     <?php if ($dropdownEnabled): ?>
         <div class="field order-comment-dropdown mb-4">
             <label class="label block mb-1 text-sm font-medium text-gray-700"
@@ -498,16 +547,17 @@ $saveError = (string) __('Could not save. Please try again.');
             <div class="control">
                 <select id="cart_order_comment_dropdown"
                         name="order_comment_dropdown"
-                        class="form-select w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
+                        class="form-select w-full border border-current rounded-md px-3 py-2 text-sm text-gray-700"
                         @change="onOptionChange"
+                        @focus="onFieldEntered"
                         @blur="onFieldLeft"
                         <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
                     <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
                     <?php foreach ($dropdownValues as $option): ?>
-                        <?php $value = (string) ($option['value'] ?? ''); ?>
+                        <?php $value = $option['value']; ?>
                         <option value="<?= $escaper->escapeHtmlAttr($value) ?>"
                             <?= /* @noEscape */ $value !== '' && $value === $currentDropdown ? 'selected' : '' ?>
-                        ><?= $escaper->escapeHtml((string) ($option['label'] ?? '')) ?></option>
+                        ><?= $escaper->escapeHtml($option['label']) ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -527,20 +577,30 @@ $saveError = (string) __('Could not save. Please try again.');
                 <textarea id="cart_order_comment_text"
                           name="order_comment_text"
                           rows="3"
-                          class="form-textarea w-full border border-gray-300 rounded-md px-3 py-2 text-sm resize-y"
+                          class="form-textarea w-full border border-current rounded-md px-3 py-2 text-sm text-gray-700"
                           @input="onTextInput"
+                          @focus="onFieldEntered"
                           @blur="onFieldLeft"
                           <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
                           <?php if ($charLimit > 0): ?>
                               maxlength="<?= (int) $charLimit ?>"
                               aria-describedby="cart_order_comment_text_left"
                           <?php endif; ?>
-                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions or notes for your order...')) ?>"
                 ><?= "\n" . $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
-                    <span id="cart_order_comment_text_left" class="text-xs text-gray-600">
-                        <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
-                        <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                    <?php /* :hidden and not x-show, which needs x-cloak: the count is there before Alpine has started. */ ?>
+                    <span id="cart_order_comment_text_left">
+                        <span class="text-xs text-gray-600"
+                              :hidden="isTooLong"
+                              <?= /* @noEscape */ $charsTooMany > 0 ? 'hidden' : '' ?>>
+                            <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
+                            <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                        </span>
+                        <span class="text-xs text-red-600"
+                              :hidden="isWithinLimit"
+                              x-text="tooLongMessage"
+                              <?= /* @noEscape */ $charsTooMany > 0 ? '' : 'hidden' ?>
+                        ><?= $charsTooMany > 0 ? $escaper->escapeHtml(__('Your comment is %1 character(s) too long. Please shorten it.', $charsTooMany)) : '' ?></span>
                     </span>
                 <?php endif; ?>
             </div>
@@ -550,7 +610,7 @@ $saveError = (string) __('Could not save. Please try again.');
     <?php /* The space at the end is always there and keeps the height of one line. Only a message that needs a second line, on a narrow screen, moves the cart. */ ?>
     <div class="flex justify-between mt-1" aria-live="polite">
         <span x-show="saving" x-cloak class="text-xs text-gray-600"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
-        <span x-show="saved" x-cloak class="text-xs text-green-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
+        <span x-show="saved" x-cloak class="text-xs text-gray-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
         <span x-show="cut" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Saved, but part of your comment could not be kept. Please check it.')) ?></span>
         <span x-show="restored" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('The field shows what is saved in your cart. If you just entered something else, please enter it again.')) ?></span>
         <span x-show="error" x-cloak x-text="message" class="text-xs text-red-600"><?= $escaper->escapeHtml($saveError) ?></span>
