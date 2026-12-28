@@ -134,6 +134,12 @@ class TheReleaseGateIsArmedTest extends TestCase
         self::assertMatchesRegularExpression('/^\.githooks\/\s+export-ignore/m', $attributes, '.githooks/ is not export-ignored, so the release gate would ship inside the package');
     }
 
+    public function testTheGitignoreDoesNotShipToMerchants(): void
+    {
+        $attributes = (string) file_get_contents(self::root() . '/.gitattributes');
+        self::assertMatchesRegularExpression('/^\.gitignore\s+export-ignore/m', $attributes, '.gitignore is not export-ignored, so it would ship inside the package');
+    }
+
     public function testThisCloneIsWiredToTheHook(): void
     {
         // `git config <key>` exits 1 when the key is unset, which is the case this test

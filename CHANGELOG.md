@@ -1,5 +1,13 @@
 # Changelog — BlueFairy_OrderCommentsHyva
 
+## Unreleased
+
+### Changed
+- The package no longer contains the repository's `.gitignore`.
+
+### Tests
+- The test that keeps this module's templates inside Hyvä's Tailwind build now covers templates at any folder depth, and checks both styles of CSS comment. The module itself is unchanged.
+
 ## 1.2.2 — 2026-10-28
 
 ### Changed

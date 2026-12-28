@@ -53,7 +53,7 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
      */
     private static function directives(string $css): string
     {
-        // The opener must be `/**`, a doc comment. The obvious `!/\*.*?\*/!s` EATS
+        // Not a general block-comment strip. The obvious `!/\*.*?\*/!s` EATS
         // THE GLOB: `../templates/**/*.phtml` contains `/*` ... `*/`, so a general
         // block-comment strip rewrites it to `../templates*.phtml` and the test
         // then reports the package's own templates as uncovered. It did exactly
@@ -62,6 +62,28 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
         // Strip either opener, but only when it is followed by whitespace - `/**/` inside a
         // globstar path is followed by `/`, and survives.
         return (string) preg_replace('!/\*\*?(?=\s)[\s\S]*?\*/!', '', $css);
+    }
+
+    /**
+     * Every .phtml under view/frontend/templates, at ANY depth - the denominator the
+     * one-level search space below is held to.
+     */
+    private static function everyShippedTemplateCount(): int
+    {
+        $count = 0;
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator(
+                self::packageRoot() . '/view/frontend/templates',
+                \FilesystemIterator::SKIP_DOTS
+            )
+        );
+        foreach ($files as $file) {
+            if ($file->isFile() && $file->getExtension() === 'phtml') {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     public function testTheRegistrationFileDeclaresAtLeastOneSourceDirective(): void
@@ -92,6 +114,19 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
             2,
             count($templates),
             'fewer templates found than this package ships - the search space is wrong'
+        );
+
+        // That search space is one directory deep, because PHP's glob() reads `**` as
+        // `*`; Tailwind's `**` reaches any depth. A template shipped deeper would be
+        // scanned by Tailwind and never examined here, so "every template is covered"
+        // would be a claim about a subset. If this goes red, widen the search - do not
+        // loosen the assertion.
+        self::assertSame(
+            self::everyShippedTemplateCount(),
+            count($templates),
+            'a .phtml ships outside the one-level search space this test examines, so the '
+            . 'coverage loop below no longer reaches every template - widen the search '
+            . '(PHP glob() has no globstar)'
         );
 
         $base = self::packageRoot() . '/view/frontend/tailwind/';
@@ -297,6 +332,22 @@ class TailwindScansThisPackagesTemplatesTest extends TestCase
      */
     public function testACommentedOutSourceDoesNotCountAsADeclaration(): void
     {
+        // The stripper claims two openers, `/*` and `/**`. Prove both.
+        self::assertDoesNotMatchRegularExpression(
+            '/@source\b/',
+            self::directives("/**\n * See the @source directive.\n */\n"),
+            'the comment stripper leaves @source mentions inside a /** comment'
+        );
+
+        // And the shape that costs a real directive, not prose: one `@source` line wrapped
+        // in a plain `/* */`. A `/**`-only stripper leaves it in place, and the coverage
+        // test then passes over a file whose only directive is commented out.
+        self::assertDoesNotMatchRegularExpression(
+            '/@source\b/',
+            self::directives('/* @source "../templates/*/*.phtml"; */' . "\n"),
+            'a @source line commented out with /* */ still counts as a declaration'
+        );
+
         $specimen = "/*\n * See the @source directive.\n */\n";
         self::assertDoesNotMatchRegularExpression(
             '/@source\b/',
