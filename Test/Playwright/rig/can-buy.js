@@ -26,8 +26,9 @@ module.exports = async () => {
             `NO SHOPPER CAN BUY ${info.product.name}: adding it answered ${added.status}, and the cart is without it`
         );
     }
-    // A break can take the fields away. That is for the tests to say.
-    if (process.env.UAT_BREAK === '-' && !html.includes('name="order_comment_text"')) {
+    // The script of the fields has the name of the field in it too, so this looks for the field itself. A break can take
+    // the fields away. That is for the tests to say.
+    if (process.env.UAT_BREAK === '-' && !/<textarea\b[^>]*\sname="order_comment_text"/.test(html)) {
         throw new Error('THE COMMENT FIELDS ARE NOT IN THE CART');
     }
 };
