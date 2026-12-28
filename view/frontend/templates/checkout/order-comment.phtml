@@ -6,17 +6,24 @@
  * @var \Magento\Framework\View\Element\Template $block
  * @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel
  * @var \Magento\Framework\Escaper $escaper
+ * @var \Hyva\Theme\Model\ViewModelRegistry $viewModels
  */
 
 declare(strict_types=1);
 
-/** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider $viewModel */
+use Hyva\Theme\ViewModel\HyvaCsp;
+use Magento\Quote\Api\Data\PaymentExtensionInterface;
+
+/** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider|null $viewModel */
 $viewModel = $block->getData('view_model');
+// A theme's layout can declare this block again without its arguments. Then there is nothing to show.
+if ($viewModel === null) {
+    return;
+}
 
 /*
- * What the quote already holds. The Alpine state below seeds from this rather than from '',
- * because an empty field means "the shopper cleared it" to the server - so a
- * field that renders empty while a value is stored deletes that value.
+ * What the quote already holds. The fields below are rendered with it: an empty field beside a
+ * stored comment would tell the shopper that there is none.
  */
 /**
  * NULL-SAFE ON PURPOSE. This template takes TWO layout arguments, and a
@@ -35,11 +42,11 @@ if (!$viewModel->isEnabled()) {
     return;
 }
 
-$dropdownEnabled  = $viewModel->isDropdownEnabled();
 $dropdownRequired = $viewModel->isDropdownRequired();
 $dropdownLabel    = $viewModel->getDropdownLabel();
 $dropdownPlaceholder = $viewModel->getDropdownPlaceholder();
 $dropdownValues   = $viewModel->getDropdownValues();
+$dropdownEnabled  = $viewModel->isDropdownEnabled() && $dropdownValues !== [];
 $textEnabled      = $viewModel->isTextEnabled();
 $textRequired     = $viewModel->isTextRequired();
 $textLabel        = $viewModel->getTextLabel();
@@ -48,88 +55,151 @@ $charLimit        = $viewModel->getCharLimit();
 if (!$dropdownEnabled && !$textEnabled) {
     return;
 }
+
+/** @var HyvaCsp $hyvaCsp */
+$hyvaCsp = $viewModels->require(HyvaCsp::class);
+
+// Counted as the browser counts: a line break is one character, and one such as an emoji is two.
+$textLength = intdiv(
+    strlen((string) mb_convert_encoding(str_replace("\r\n", "\n", $currentText), 'UTF-16LE', 'UTF-8')),
+    2
+);
+$charsLeft = max(0, $charLimit - $textLength);
+
+// Magento refuses a payment with an attribute it does not know, and an older base module does not declare this one.
+$knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderCommentOffered');
+
+// The asterisk on a required field is for the eye only. A screen reader announces the "required" attribute.
 ?>
 <script>
-function blueFairyOrderComment() {
-    return {
-        commentDropdown: '<?= $escaper->escapeJs($currentDropdown) ?>',
-        commentText: '<?= $escaper->escapeJs($currentText) ?>',
-        dropdownEnabled: <?= /* @noEscape */ ($dropdownEnabled && count($dropdownValues) > 0) ? 'true' : 'false' ?>,
-        dropdownRequired: <?= /* @noEscape */ $dropdownRequired ? 'true' : 'false' ?>,
-        dropdownLabel: '<?= $escaper->escapeJs($dropdownLabel) ?>',
-        dropdownPlaceholder: '<?= $escaper->escapeJs($dropdownPlaceholder) ?>',
-        dropdownValues: <?= /* @noEscape */ json_encode(array_map(
-            static fn (array $row): array => [
-                'value' => $row['value'] ?? '',
-                'label' => $row['label'] ?? '',
-            ],
-            $dropdownValues
-        ), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
-        textEnabled: <?= /* @noEscape */ $textEnabled ? 'true' : 'false' ?>,
-        textRequired: <?= /* @noEscape */ $textRequired ? 'true' : 'false' ?>,
-        textLabel: '<?= $escaper->escapeJs($textLabel) ?>',
-        charLimit: <?= /* @noEscape */ $charLimit ?>,
-        get remainingChars() {
-            if (this.charLimit <= 0) return null;
-            return this.charLimit - this.commentText.length;
-        },
-        init() {
-            const handler = (event) => {
-                if (!event.detail || !event.detail.paymentMethod) return;
-                if (!event.detail.paymentMethod.extension_attributes) {
-                    event.detail.paymentMethod.extension_attributes = {};
-                }
-                event.detail.paymentMethod.extension_attributes.order_comment_dropdown = this.commentDropdown;
-                event.detail.paymentMethod.extension_attributes.order_comment_text = this.commentText;
-            };
-            window.addEventListener('checkout:payment:before-submit', handler);
-            this.$cleanup(() => window.removeEventListener('checkout:payment:before-submit', handler));
-        }
-    };
-}
-</script>
+(function () {
+    'use strict';
 
-<div x-data="blueFairyOrderComment()"
+    function blueFairyOrderComment() {
+        let addToPayment = null;
+
+        return {
+            remainingChars: 0,
+            init() {
+                const root = this.$root;
+                const sent = new Set();
+                // What the cart held when this page was made.
+                const storedAs = { order_comment_dropdown: 'storedDropdown', order_comment_text: 'storedText' };
+                const storedIn = (name) => (root.dataset[storedAs[name]] || '').replace(/\r\n?/g, '\n');
+                /*
+                 * A field is sent when the shopper changed it, also to empty. For any other the cart keeps what it has,
+                 * which can have come after this page was made. A field that was sent once is sent every time, so that
+                 * the old value can come back. An older base module learns only from an empty value that a required
+                 * field was offered. That value also clears a comment the cart page saved after this page was made: the
+                 * order is then refused, and the shopper has to enter the comment again.
+                 */
+                const isToSend = ({ name, value, required }) =>
+                    sent.has(name) ||
+                    value !== storedIn(name) ||
+                    (required && value === '' && !root.dataset.knowsOffered);
+
+                addToPayment = (event) => {
+                    if (!event.detail || !event.detail.paymentMethod) {
+                        return;
+                    }
+                    const payment = event.detail.paymentMethod;
+                    const attributes = root.dataset.knowsOffered ? { order_comment_offered: true } : {};
+
+                    root.querySelectorAll('select, textarea').forEach((field) => {
+                        if (isToSend(field)) {
+                            attributes[field.name] = field.value;
+                            sent.add(field.name);
+                        }
+                    });
+                    if (Object.keys(attributes).length > 0) {
+                        payment.extension_attributes = Object.assign(payment.extension_attributes || {}, attributes);
+                    }
+                };
+                // What this module listens for. Without this event the payment does not carry the fields.
+                window.addEventListener('checkout:payment:before-submit', addToPayment);
+                this.countChars();
+            },
+            destroy() {
+                window.removeEventListener('checkout:payment:before-submit', addToPayment);
+            },
+            countChars() {
+                const text = this.$root.querySelector('[name="order_comment_text"]');
+
+                if (text && text.maxLength > 0) {
+                    this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                }
+            }
+        };
+    }
+
+    const register = () => Alpine.data('blueFairyOrderComment', blueFairyOrderComment);
+
+    // Alpine is already there when this block is added to a page that has been open for a while.
+    if (window.Alpine) {
+        register();
+    } else {
+        window.addEventListener('alpine:init', register, { once: true });
+    }
+})();
+</script>
+<?php $hyvaCsp->registerInlineScript() ?>
+
+<div x-data="blueFairyOrderComment"
+     data-stored-dropdown="<?= $escaper->escapeHtmlAttr($currentDropdown) ?>"
+     data-stored-text="<?= $escaper->escapeHtmlAttr($currentText) ?>"
+     data-knows-offered="<?= /* @noEscape */ $knowsOffered ? '1' : '' ?>"
      class="bluefairy-order-comment">
 
-    <template x-if="dropdownEnabled && dropdownValues.length > 0">
+    <?php if ($dropdownEnabled): ?>
         <div class="field order-comment-dropdown">
             <label class="label" for="order_comment_dropdown">
-                <span x-text="dropdownLabel"></span>
+                <span><?= $escaper->escapeHtml($dropdownLabel) ?></span>
+                <?php if ($dropdownRequired): ?><span class="text-red-600" aria-hidden="true">*</span><?php endif; ?>
             </label>
             <div class="control">
                 <select id="order_comment_dropdown"
                         name="order_comment_dropdown"
                         class="form-select"
-                        x-model="commentDropdown"
-                        :required="dropdownRequired">
-                    <option value="" x-text="dropdownPlaceholder"></option>
-                    <template x-for="option in dropdownValues" :key="option.value">
-                        <option :value="option.value" x-text="option.label"></option>
-                    </template>
+                        <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
+                    <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
+                    <?php foreach ($dropdownValues as $option): ?>
+                        <?php $value = (string) ($option['value'] ?? ''); ?>
+                        <option value="<?= $escaper->escapeHtmlAttr($value) ?>"
+                            <?= /* @noEscape */ $value !== '' && $value === $currentDropdown ? 'selected' : '' ?>
+                        ><?= $escaper->escapeHtml((string) ($option['label'] ?? '')) ?></option>
+                    <?php endforeach; ?>
                 </select>
             </div>
         </div>
-    </template>
+    <?php endif; ?>
 
-    <template x-if="textEnabled">
+    <?php if ($textEnabled): ?>
         <div class="field order-comment-text">
             <label class="label" for="order_comment_text">
-                <span x-text="textLabel"></span>
+                <span><?= $escaper->escapeHtml($textLabel) ?></span>
+                <?php if ($textRequired): ?><span class="text-red-600" aria-hidden="true">*</span><?php endif; ?>
             </label>
             <div class="control">
+                <?php /* escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&". */ ?>
+                <?php /* The browser drops one line break after the tag. Without this one it would be the shopper's. */ ?>
                 <textarea id="order_comment_text"
                           name="order_comment_text"
                           class="form-textarea"
-                          x-model="commentText"
-                          :required="textRequired"
-                          :maxlength="charLimit > 0 ? charLimit : null"
-                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"></textarea>
-                <template x-if="charLimit > 0">
-                    <span class="order-comment-counter"
-                          x-text="remainingChars + ' <?= $escaper->escapeHtml(__('characters remaining')) ?>'"></span>
-                </template>
+                          @input="countChars"
+                          <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
+                          <?php if ($charLimit > 0): ?>
+                              maxlength="<?= (int) $charLimit ?>"
+                              aria-describedby="order_comment_text_left"
+                          <?php endif; ?>
+                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"
+                ><?= "\n" . $escaper->escapeHtmlAttr($currentText) ?></textarea>
+                <?php if ($charLimit > 0): ?>
+                    <span id="order_comment_text_left" class="order-comment-counter">
+                        <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
+                        <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                    </span>
+                <?php endif; ?>
             </div>
         </div>
-    </template>
+    <?php endif; ?>
 </div>

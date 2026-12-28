@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * Copyright (c) 2026 Blue Fairy Development LLC. MIT licence; see LICENSE.txt.
+ *
+ * A block with the name the package's checkout layout asks for, and that layout itself. It is a plain list of
+ * blocks: nothing of Hyvä Checkout is here.
+ */
+-->
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      layout="1column"
+      xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <update handle="hyva_checkout_index_index"/>
+    <body>
+        <referenceContainer name="content">
+            <block class="Magento\Framework\View\Element\Text\ListText"
+                   name="hyva.checkout.payment.method.list"
+                   cacheable="false"/>
+        </referenceContainer>
+    </body>
+</page>

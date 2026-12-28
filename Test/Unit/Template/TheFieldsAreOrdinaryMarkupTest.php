@@ -1,0 +1,284 @@
+<?php
+
+/**
+ * Copyright (c) 2026 Blue Fairy Development LLC. MIT licence; see LICENSE.txt.
+ */
+
+declare(strict_types=1);
+
+namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
+
+use BlueFairy\OrderComments\Model\Config\ConfigProvider;
+use BlueFairy\OrderComments\Model\Quote\CurrentComment;
+use Magento\Quote\Api\Data\PaymentInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+
+/**
+ * The fields, their labels and limits are in the page's HTML and do not wait for a script.
+ */
+class TheFieldsAreOrdinaryMarkupTest extends TestCase
+{
+    use RendersTheTemplates;
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testBothFieldsAreThereWithTheirLabelsAndOptions(string $template): void
+    {
+        $page = $this->page($this->render($template));
+        $prefix = $template === 'cart' ? 'cart_' : '';
+
+        foreach (['dropdown' => 'Delivery preference', 'text' => 'Order instructions'] as $field => $label) {
+            $id = $prefix . 'order_comment_' . $field;
+            self::assertSame(
+                $label,
+                trim((string) $page->evaluate('string(//label[@for="' . $id . '"])')),
+                "the label of {$id}"
+            );
+            self::assertSame(
+                'order_comment_' . $field,
+                $page->evaluate('string(//*[@id="' . $id . '"]/@name)')
+            );
+        }
+
+        $options = [];
+        foreach ($page->query('//select/option') as $option) {
+            $options[$option->getAttribute('value')] = $option->textContent;
+        }
+        self::assertSame(
+            ['' => 'Please select...', 'door' => 'Leave at the door', 'neighbour' => 'Leave with a neighbour'],
+            $options
+        );
+    }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheLimitAndTheCounterFollowTheSetting(string $template): void
+    {
+        $limited = $this->page($this->render($template, ['getCharLimit' => 40], ['', 'Ring twice.']));
+        self::assertSame('40', $limited->evaluate('string(//textarea/@maxlength)'));
+        self::assertSame('29', $limited->evaluate('string(//*[@x-text="remainingChars"])'));
+        self::assertStringContainsString('characters remaining', $limited->evaluate('string(//body/div)'));
+
+        $free = $this->page($this->render($template, ['getCharLimit' => 0], ['', 'Ring twice.']));
+        self::assertSame(1, $free->query('//textarea')->length);
+        self::assertSame(0, $free->query('//textarea[@maxlength]')->length);
+        self::assertStringNotContainsString('characters remaining', $free->evaluate('string(//body/div)'));
+    }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testOnlyARequiredFieldIsMarkedRequired(string $template): void
+    {
+        $required = $this->page($this->render($template, ['isDropdownRequired' => true]));
+        self::assertSame(1, $required->query('//select[@required]')->length);
+        self::assertSame(0, $required->query('//textarea[@required]')->length);
+
+        $required = $this->page($this->render($template, ['isTextRequired' => true]));
+        self::assertSame(0, $required->query('//select[@required]')->length);
+        self::assertSame(1, $required->query('//textarea[@required]')->length);
+    }
+
+    /**
+     * An asterisk for the eye, on the required field only. A screen reader announces the attribute instead.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheRequiredFieldHasAnAsterisk(string $template): void
+    {
+        $prefix = $template === 'cart' ? 'cart_' : '';
+        $mark = static fn (string $field): string => '//label[@for="' . $prefix . 'order_comment_' . $field . '"]'
+            . '/span[@aria-hidden="true"][text()="*"]';
+        foreach (['isDropdownRequired' => ['dropdown', 'text'], 'isTextRequired' => ['text', 'dropdown']] as $on => $of) {
+            $page = $this->page($this->render($template, [$on => true]));
+            self::assertSame(1, $page->query($mark($of[0]))->length, $on);
+            self::assertSame(0, $page->query($mark($of[1]))->length, $on);
+        }
+    }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheTextIsDescribedByItsCounter(string $template): void
+    {
+        $page = $this->page($this->render($template));
+        $id = $page->evaluate('string(//textarea/@aria-describedby)');
+        self::assertNotSame('', $id);
+        self::assertStringContainsString(
+            'characters remaining',
+            $page->evaluate('string(//*[@id="' . $id . '"])')
+        );
+
+        $free = $this->page($this->render($template, ['getCharLimit' => 0]));
+        self::assertSame(0, $free->query('//textarea[@aria-describedby]')->length, 'there is no counter to point to');
+    }
+
+    /**
+     * As the length of a text in the browser: a line break is one, also when the cart holds it as two, and an emoji two.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheCounterCountsAsTheBrowserDoes(string $template): void
+    {
+        foreach (["Ring\ntwice" => '30', "Ring\r\ntwice" => '30', "Ring \u{1F381}" => '33', 'Brücke' => '34'] as $text => $left) {
+            $page = $this->page($this->render($template, ['getCharLimit' => 40], ['', $text]));
+            self::assertSame($left, $page->evaluate('string(//*[@x-text="remainingChars"])'), $text);
+        }
+    }
+
+    /** Text of at least 4.5:1 on the white panel. text-gray-400 has 2.5:1 and text-green-600 3.3:1. */
+    public function testTheSmallTextOfTheCartIsDarkEnough(): void
+    {
+        $page = $this->page($this->render('cart'));
+        $colours = [];
+        foreach ($page->query('//span[contains(@class, "text-xs")][not(@aria-hidden)]') as $text) {
+            preg_match('/\btext-[a-z]+-\d+\b/', $text->getAttribute('class'), $colour);
+            $colours[] = $colour[0] ?? '';
+        }
+        self::assertSame(
+            ['text-gray-600', 'text-gray-600', 'text-green-700', 'text-red-600', 'text-red-600', 'text-red-600'],
+            $colours
+        );
+    }
+
+    /**
+     * The five messages belong to the panel. A store with one field shows them too.
+     */
+    public function testEitherFieldAloneHasTheStatusMessages(): void
+    {
+        foreach (['isTextEnabled' => 'select', 'isDropdownEnabled' => 'textarea'] as $off => $field) {
+            $page = $this->page($this->render('cart', [$off => false]));
+            self::assertSame(1, $page->query('//select | //textarea')->length);
+            self::assertSame(1, $page->query('//' . $field)->length);
+            $messages = [];
+            foreach ($page->query('//*[@aria-live="polite"]/span[@x-show]') as $message) {
+                $messages[$message->getAttribute('x-show')] = $message->textContent;
+            }
+            self::assertSame(
+                [
+                    'saving' => 'Saving...',
+                    'saved' => 'Saved',
+                    'cut' => 'Saved, but part of your comment could not be kept. Please check it.',
+                    'restored' => 'The field shows what is saved in your cart. '
+                        . 'If you just entered something else, please enter it again.',
+                    'error' => 'Could not save. Please try again.',
+                ],
+                $messages,
+                "the store has only the {$field}"
+            );
+            self::assertSame(
+                'Could not save. Please try again.',
+                $page->evaluate('string(//*[@x-data]/@data-save-error)')
+            );
+            // Something that is always there keeps the height of the line, or each message moves the cart.
+            $space = $page->query('//*[@aria-live="polite"]/span[not(@x-show)]');
+            self::assertSame(1, $space->length);
+            self::assertSame("\u{A0}", $space->item(0)->textContent);
+        }
+    }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testNothingIsRenderedWhenThereIsNothingToFillIn(string $template): void
+    {
+        self::assertStringContainsString('<script>', $this->render($template), 'CONTROL: the panel renders when it should');
+
+        $empty = [
+            'the layout passes no view_model' => null,
+            'the feature is off' => ['isEnabled' => false],
+            'both fields are off' => ['isDropdownEnabled' => false, 'isTextEnabled' => false],
+            'a dropdown without options, alone' => ['getDropdownValues' => [], 'isTextEnabled' => false],
+        ];
+        if ($template === 'cart') {
+            $empty['not shown on the cart'] = ['isShowOnCart' => false];
+        }
+        foreach ($empty as $case => $settings) {
+            self::assertSame('', trim($this->render($template, $settings)), $case);
+        }
+    }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheScriptIsRegisteredWithHyva(string $template): void
+    {
+        $html = $this->render($template);
+        self::assertSame(1, substr_count($html, '<script'));
+        self::assertSame(1, $this->registeredScripts);
+    }
+
+    /** CONTROL: the stand-ins of these tests have no method that the real class does not have. */
+    public function testTheStandInsRefuseAMethodTheRealClassLacks(): void
+    {
+        $settings = $this->block(['getColour' => 'red'], ['', ''])->getData('view_model');
+        self::assertTrue($settings->isEnabled());
+        try {
+            $settings->getColour();
+            self::fail('CONTROL: the settings answered a method ConfigProvider does not have');
+        } catch (\LogicException $exception) {
+            self::assertStringContainsString('ConfigProvider::getColour()', $exception->getMessage());
+        }
+
+        $this->expectException(\LogicException::class);
+        self::demand(CurrentComment::class, 'getColour');
+    }
+
+    /** The script compares each field with these, and sends only one that differs. */
+    public function testTheCheckoutPanelCarriesTheStoredValues(): void
+    {
+        $page = $this->page($this->render('checkout', ['isTextEnabled' => false], ['door', 'Ring "twice"']));
+        self::assertSame('door', $page->evaluate('string(//*[@x-data]/@data-stored-dropdown)'));
+        self::assertSame('Ring "twice"', $page->evaluate('string(//*[@x-data]/@data-stored-text)'));
+    }
+
+    /** Magento refuses a payment with an attribute that the installed base module does not declare. */
+    public function testTheCheckoutPanelSaysWhetherTheBaseModuleKnowsTheAttribute(): void
+    {
+        $base = dirname((string) (new ReflectionClass(ConfigProvider::class))->getFileName(), 3);
+        $declared = [];
+        $extensions = simplexml_load_file($base . '/etc/extension_attributes.xml');
+        self::assertNotFalse($extensions);
+        foreach ($extensions->extension_attributes as $extended) {
+            if ((string) $extended['for'] === PaymentInterface::class) {
+                foreach ($extended->attribute as $attribute) {
+                    $declared[] = (string) $attribute['code'];
+                }
+            }
+        }
+        self::assertContains('order_comment_text', $declared, 'the declaration of the base module was not read');
+        self::assertSame(
+            in_array('order_comment_offered', $declared, true) ? '1' : '',
+            $this->page($this->render('checkout'))->evaluate('string(//*[@x-data]/@data-knows-offered)'),
+            'the code Magento generated has to be that of the installed base module: run setup:di:compile'
+        );
+    }
+
+    public function testTheCartPanelNamesTheAddressItSavesTo(): void
+    {
+        self::assertSame(
+            'https://store.invalid/bluefairy_ordercomments/cart/saveComment/',
+            $this->page($this->render('cart'))->evaluate('string(//*[@x-data]/@data-save-url)')
+        );
+    }
+}

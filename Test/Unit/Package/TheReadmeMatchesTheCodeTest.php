@@ -96,6 +96,45 @@ class TheReadmeMatchesTheCodeTest extends TestCase
         );
     }
 
+    /** Nobody may read this package as tested in Hyvä Checkout: not in the requirements, not where the fields are described. */
+    public function testTheReadmeSaysTheCheckoutFieldsAreUntestedInHyvaCheckout(): void
+    {
+        $sentence = 'The checkout fields have not been tested inside Hyvä Checkout.'
+            . ' Test them on a staging store before you rely on them.';
+        $readme = self::read('README.md');
+        foreach (['Requirements', 'What It Does'] as $heading) {
+            self::assertSame(
+                1,
+                preg_match('/^## ' . $heading . '$(.*?)^---$/ms', $readme, $section),
+                "README.md has no section $heading"
+            );
+            self::assertStringContainsString($sentence, $section[1], "the section $heading of README.md does not say it");
+        }
+
+        // Which block that is comes from the layout; that a checkout has it is not for this package to say.
+        self::assertStringContainsString(
+            'In a checkout without that block no fields appear, and Magento shows no error.',
+            self::read('README.md')
+        );
+        self::assertSame(2, substr_count(self::read('README.md'), 'list`, if the checkout has one.'));
+
+        $suggest = (array) self::composer()['suggest'];
+        self::assertStringContainsString(
+            'have not been tested inside Hyva Checkout',
+            (string) $suggest['hyva-themes/magento2-hyva-checkout']
+        );
+    }
+
+    public function testTheEventTheReadmeQuotesIsTheOneTheCheckoutTemplateListensTo(): void
+    {
+        $event = 'checkout:payment:before-submit';
+        self::assertStringContainsString('`' . $event . '`', self::read('README.md'));
+        self::assertStringContainsString(
+            "window.addEventListener('" . $event . "'",
+            self::read('view/frontend/templates/checkout/order-comment.phtml')
+        );
+    }
+
     public function testTheTailwindSourceTheReadmeDescribesIsAnActiveDirective(): void
     {
         self::assertStringContainsString('`@source`', self::read('README.md'));

@@ -2,11 +2,46 @@
 
 ## Unreleased
 
+### Fixed
+- **The order comment fields are now written for stores with a strict Content Security Policy** (no `unsafe-inline`, no `unsafe-eval`, as with Hyvä's `Hyva/default-csp` theme). Under such a policy the browser refused their script and no field appeared, without a message to the merchant. The scripts are now registered with Hyvä, and the templates use only what the CSP build of Alpine.js can read.
+- The fields, their labels, options, limits and current values are part of the page's HTML. They no longer wait for a script to appear.
+- The script of the fields no longer raises an error in the browser's console on every cart and checkout page.
+- Cart page: a store with only the dropdown switched on now shows "Saving...", "Saved" and "Could not save. Please try again." too.
+- Cart page: when a shopper changes something while an earlier save is still running, the newest values are saved last, and the message is about them.
+- Cart page: a comment typed just before the shopper leaves the page is sent before the next page is asked for.
+- Cart page: a comment that could not be saved is no longer forgotten. The message stays, and the comment is sent again with the next change, or when the shopper leaves the field or the page. An error page from the server counts as a failed save.
+- Cart page: a save without an answer counts as failed after 20 seconds.
+- Cart page: when the store says why it refused a comment, for example because the cart has expired, the shopper sees that reason.
+- Cart page: a comment typed while the cart updates itself, for example after a new quantity, no longer disappears.
+- Cart page: a line break counts as one character. A comment with line breaks could lose its end at the character limit, although the page said "Saved".
+- Cart page: "Saving..." and "Saved" no longer move the cart up and down. A longer message can still do so when it needs a second line, as on a phone.
+- The counter is announced with the text field, and required fields are marked with an asterisk.
+- Cart page: the counter and the messages have more contrast.
+- The classes of the templates are now also found by Hyvä themes built with Tailwind CSS 3. Rebuild the theme's CSS after the update.
+- A theme that declares one of the two blocks again without its arguments no longer breaks the page. It shows no fields.
+- The cart block and the checkout block are marked as not cacheable, so that a shopper's comment can never be kept in the full page cache.
+- A dropdown that is switched on and has no options no longer shows an empty panel.
+- Cart page: when the store keeps less than the shopper entered, because it removes what looks like HTML or because an option no longer exists, the field now shows what was kept, with the message "Saved, but part of your comment could not be kept. Please check it." Before, the page said "Saved" beside the old text. This needs a version of Order Comments for Magento 2 that reports what it kept. With an older one the page works as before.
+- Cart page: a comment whose save got no answer is not sent again when the shopper comes back to the page with the browser's Back button. It could replace a newer one from the checkout. The message that it could not be saved stays until the shopper edits the field. It comes before a message about the other field.
+- Checkout: a comment that is still being saved when the checkout opens is no longer cleared by the empty field there. Only a field the shopper changed at the checkout is sent. One that was cleared is sent as empty. So is an option from the cart that the store no longer offers. One exception: with a version of Order Comments for Magento 2 that does not know the new payment attribute `order_comment_offered`, an empty required field is always sent. It then still clears a comment that was saved too late, and the shopper is asked to fill in the field.
+
 ### Changed
+- Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.
+- Cart page: only the fields the shopper changed are sent with a save. The cart keeps its value for the others, also for a field that is switched off.
+- Cart page: when the page has loaded, the fields show the text and the option the cart has. Older ones that the browser puts back into the fields, before the shopper has clicked or pressed a key, are not kept and not saved, and the page says: "The field shows what is saved in your cart. If you just entered something else, please enter it again." This undoes only the first such change of each field, and only until one second after the page has loaded, so that voice control can still enter a comment. When the shopper picks an option or changes the text of the cart while the page is still loading, that is kept and saved.
+- Cart page: "Saved" goes away as soon as the shopper changes a field again.
+- The functions `blueFairyOrderComment()` and `blueFairyCartOrderComment()` are no longer global. The Alpine components have the same names, `x-data="blueFairyOrderComment"` and `x-data="blueFairyCartOrderComment"`. A theme that overrides one of the two templates keeps its own copy, which needs the same changes to work under a strict policy.
+- The README and `composer.json` say that the checkout fields have not been tested inside Hyvä Checkout. Test them on a staging store before you rely on them. The README also says what a checkout must have for the fields to appear.
 - The package no longer contains the repository's `.gitignore`.
 
 ### Tests
-- The test that keeps this module's templates inside Hyvä's Tailwind build now covers templates at any folder depth, and checks both styles of CSS comment. The module itself is unchanged.
+- The browser walkthrough puts its made-up product into Magento's indexes itself, and stops at once when it cannot be bought or the comment fields are not in the cart. It also stops after three failed tests.
+- The walkthrough reads from the page itself that a comment is sent on leaving, before the next page is asked for. The page can send it a second time on its way out.
+- For the page that Magento caches, the walkthrough uses the customer service page. Magento does not cache the contact page. In the strict theme it does not judge the scripts of that page, which Magento itself serves without their hashes.
+- The files of the browser walkthrough follow the Magento coding standard and are formatted with Prettier.
+- A new test runs Magento's own template minifier (**Minify Html**) on every template and compares the page with the one of the template as it is. The walkthrough can run with Minify Html on.
+- New tests read every template for what a strict policy refuses, run the two templates and their scripts, and walk through the cart page in a browser. The checkout fields are walked through on a test page, not in Hyvä Checkout.
+- The test that keeps this module's templates inside Hyvä's Tailwind build now covers templates at any folder depth, and checks both styles of CSS comment.
 
 ## 1.2.2 — 2026-10-28
 

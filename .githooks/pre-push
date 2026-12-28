@@ -29,8 +29,8 @@
 # and a release gate must say which
 # install it ran against.
 #
-# phpcs GETS NO PATH ARGUMENT: phpcs.xml.dist names `.` itself and excludes Test/,
-# docs/ and node_modules/. Warnings are part of the gate - the ruleset excludes only
+# phpcs GETS NO PATH ARGUMENT: phpcs.xml.dist names `.` itself. It includes Test/
+# and excludes docs/, docs-build/ and node_modules/. Warnings are part of the gate - the ruleset excludes only
 # formatting sniffs, so there is nothing to mute.
 #
 # NOT A SERVER-SIDE CONTROL. `git push --no-verify`, an unwired clone, or a tag made in
