@@ -63,8 +63,8 @@ $currentText     = $commentValues?->getText() ?? '';
  * BOTH switches, not just isShowOnCart(). system.xml declares show_on_cart as depending on
  * enabled, but `depends` only hides the field in the admin form - it does not clear the
  * stored value. A store that had the feature on and later set "Enable Order Comments" to No
- * keeps show_on_cart = 1, and this template would still render the fields. All five order
- * write paths check isEnabled() and refuse, so without this gate the shopper would type a
+ * keeps show_on_cart = 1, and this template would still render the fields. Every way a
+ * comment is saved checks isEnabled() and refuses, so without this gate the shopper would type a
  * fulfilment instruction that nothing can carry and nothing says so. The Hyva CHECKOUT template
  * gates on isEnabled() as well.
  */
