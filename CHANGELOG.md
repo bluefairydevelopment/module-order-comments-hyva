@@ -32,6 +32,8 @@
 - Checkout: a comment that is still being saved when the checkout opens is no longer cleared by the empty field there. Only a field the shopper changed at the checkout is sent. One that was cleared is sent as empty. So is an option from the cart that the store no longer offers. One exception: with a version of Order Comments for Magento 2 that does not know the new payment attribute `order_comment_offered`, an empty required field is always sent. It then still clears a comment that was saved too late, and the shopper is asked to fill in the field.
 
 ### Changed
+- `composer.json` names `magento/module-quote`, which the checkout template uses, and its description names the cart page and the customer order page first.
+- The README says what a theme with its own order page template must print for the comments to appear.
 - The text area no longer has a placeholder. Its label says what it is for.
 - The templates use only classes that the stylesheet of Hyvä's default theme has as delivered.
 - Cart page: a picked option is saved after 0.3 seconds, and a text still after a pause of 0.8 seconds in the typing. Leaving the field saves both at once.
