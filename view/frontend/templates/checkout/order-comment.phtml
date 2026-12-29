@@ -75,6 +75,28 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
 (function () {
     'use strict';
 
+    // The cart page writes this entry, here and in the base module, whose js/model/cart-hand-over.js has the reasons.
+    const LEFT_ON_CART = 'bluefairy_order_comment_left';
+    const LEFT_COUNTS_FOR = 60 * 1000;
+
+    /*
+     * What the shopper left on the cart page when the store may not have had it yet, by field name, and only once. An
+     * entry that is old, broken or of somebody who has signed in or out since does not count.
+     */
+    function takeFromCart() {
+        try {
+            const written = window.sessionStorage.getItem(LEFT_ON_CART);
+
+            window.sessionStorage.removeItem(LEFT_ON_CART);
+            const { formKey, time, fields } = JSON.parse(written) || {};
+            const age = Date.now() - time;
+
+            return (formKey === hyva.getFormKey() && age >= 0 && age < LEFT_COUNTS_FOR && fields) || {};
+        } catch (error) {
+            return {};
+        }
+    }
+
     function blueFairyOrderComment() {
         let addToPayment = null;
 
@@ -119,6 +141,23 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
                         payment.extension_attributes = Object.assign(payment.extension_attributes || {}, attributes);
                     }
                 };
+                const left = takeFromCart();
+
+                root.querySelectorAll('select, textarea').forEach((field) => {
+                    const { name, value: rendered } = field;
+
+                    if (typeof left[name] !== 'string') {
+                        return;
+                    }
+                    field.value = left[name];
+                    if (field.value === left[name]) {
+                        // The store can get this value at any moment, so putting the old one back is a change too.
+                        sent.add(name);
+                    } else {
+                        // The store does not offer this option.
+                        field.value = rendered;
+                    }
+                });
                 // What this module listens for. Without this event the payment does not carry the fields.
                 window.addEventListener('checkout:payment:before-submit', addToPayment);
                 this.countChars();

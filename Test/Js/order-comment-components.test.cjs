@@ -20,6 +20,7 @@ const LABELS = { order_comment_dropdown: 'Delivery preference', order_comment_te
 const SAVE_URL = 'https://store.invalid/bluefairy_ordercomments/cart/saveComment/';
 const DROPDOWN = 'order_comment_dropdown';
 const TEXT = 'order_comment_text';
+const LEFT_ON_CART = 'bluefairy_order_comment_left';
 const BEFORE_SUBMIT = 'checkout:payment:before-submit';
 
 /** The template's inline script, which holds no PHP. */
@@ -80,7 +81,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
  * A page with the template's component on it. `fields` maps the names of the fields that are switched on to
  * [value, limit, is required]. Before Alpine starts, the browser puts `restored` into them without an event, and
  * `early` is entered with the events of a shopper; then `beforeStart` runs. The page has loaded at
- * `loadEventEnd`, or not yet. Time stands still until clock.pass() is called, and a request waits until the test
+ * `loadEventEnd`, or not yet. `left` is what sessionStorage has for the checkout, null for a browser that refuses it. Time stands still until clock.pass() is called, and a request waits until the test
  * answers it.
  */
 function open(
@@ -93,7 +94,8 @@ function open(
         early = {},
         beforeStart = () => {},
         navigator = { userActivation: { hasBeenActive: true } },
-        loadEventEnd = 0
+        loadEventEnd = 0,
+        left
     } = {}
 ) {
     const listeners = {};
@@ -136,6 +138,21 @@ function open(
         removeEventListener: (name, run) => listeners[name]?.delete(run)
     };
     document.addEventListener = window.addEventListener;
+
+    const stored = left ? { [LEFT_ON_CART]: left } : {};
+
+    Object.defineProperty(window, 'sessionStorage', {
+        get() {
+            if (left === null) {
+                throw new Error('SecurityError');
+            }
+            return {
+                getItem: (key) => stored[key] ?? null,
+                setItem: (key, value) => (stored[key] = value),
+                removeItem: (key) => delete stored[key]
+            };
+        }
+    });
     const dispatch = (name, event = {}) => [...(listeners[name] || [])].forEach((run) => run(event));
 
     if (alpineIsRunning) {
@@ -230,6 +247,15 @@ function open(
         requests,
         clock,
         dispatch,
+        /** The fields the checkout would find, or null. */
+        handedOver() {
+            const entry = JSON.parse(stored[LEFT_ON_CART] || 'null');
+
+            assert.ok(!entry || (entry.formKey === 'key-of-the-shopper' && Date.now() - entry.time < 60_000));
+            return entry && entry.fields;
+        },
+        /** As the checkout does. */
+        takeHandOver: () => delete stored[LEFT_ON_CART],
         listening: (name) => listeners[name]?.size || 0,
         field(name) {
             return this.elements.find((element) => element.name === name);
@@ -1314,11 +1340,101 @@ test('cart: an option the store has removed is not cleared by the page itself', 
     );
 });
 
+/** The cart page of a shopper who has a saved option and text. */
+const savedCart = (options) => open('cart', { [DROPDOWN]: ['door'], [TEXT]: ['Ring.', 120] }, options);
+
+function leavePage(page) {
+    page.dispatch('beforeunload');
+    page.dispatch('pagehide');
+}
+
+test('cart: leaving hands what is not saved to the checkout, a cleared field too, and nothing else', () => {
+    const page = savedCart({ left: '"earlier"' });
+
+    assert.equal(page.handedOver(), null, 'the entry of an earlier visit is gone');
+    leavePage(page);
+    assert.equal(page.handedOver(), null);
+
+    page.type('');
+    assert.equal(page.handedOver(), null, 'not before the page is left');
+    leavePage(page);
+    assert.deepEqual(page.handedOver(), { [TEXT]: '' });
+
+    page.pick('neighbour');
+    leavePage(page);
+    assert.deepEqual(page.handedOver(), { [DROPDOWN]: 'neighbour', [TEXT]: '' });
+});
+
+test('cart: leaving hands over a save that is under way, and one that has failed', async () => {
+    const page = savedCart();
+
+    page.type('Knock.');
+    page.component.onFieldLeft();
+    leavePage(page);
+    assert.equal(page.requests.length, 1);
+    assert.deepEqual(page.handedOver(), { [TEXT]: 'Knock.' });
+
+    page.requests[0].fail();
+    await settle();
+    leavePage(page);
+    assert.deepEqual(page.handedOver(), { [TEXT]: 'Knock.' });
+});
+
+test('cart: an answer while the browser waits for the checkout takes nothing back, the next leaving does', async () => {
+    const page = savedCart();
+
+    page.type('');
+    page.dispatch('beforeunload');
+    // The checkout can have been made before this save.
+    page.requests[0].answer({ success: true, [TEXT]: '' });
+    await settle();
+    page.dispatch('pagehide');
+    assert.deepEqual(page.handedOver(), { [TEXT]: '' });
+
+    // The shopper stayed, as after a download.
+    leavePage(page);
+    assert.equal(page.handedOver(), null);
+});
+
+test('cart: what the checkout has taken already is not written again when the page is hidden', () => {
+    const page = savedCart();
+
+    page.type('Knock.');
+    page.dispatch('beforeunload');
+    page.takeHandOver();
+    page.dispatch('pagehide');
+    assert.equal(page.handedOver(), null);
+});
+
+test('cart: back from the page cache, nothing is handed over until the next edit', () => {
+    const page = savedCart();
+
+    page.type('Knock.');
+    // The only event of some browsers on phones.
+    page.dispatch('pagehide');
+    assert.deepEqual(page.handedOver(), { [TEXT]: 'Knock.' });
+    page.dispatch('pageshow', { persisted: true });
+    assert.equal(page.handedOver(), null);
+    leavePage(page);
+    assert.equal(page.handedOver(), null, 'the checkout can have a newer comment');
+    page.type('Knock.');
+    leavePage(page);
+    assert.deepEqual(page.handedOver(), { [TEXT]: 'Knock.' });
+});
+
+test('cart: a browser that refuses the storage still saves on leaving', () => {
+    const page = savedCart({ left: null });
+
+    page.type('Knock.');
+    leavePage(page);
+    assert.deepEqual(page.requests[0].sent, { form_key: 'key-of-the-shopper', [TEXT]: 'Knock.' });
+});
+
 /** The checkout fields on a page of a cart that holds what is in their HTML. */
-const checkout = (fields, dataset) => {
+const checkout = (fields, dataset, left) => {
     const [storedDropdown, storedText] = [DROPDOWN, TEXT].map((name) => fields[name]?.[0] ?? '');
 
-    return open('checkout', fields, { dataset: { storedDropdown, storedText, ...dataset } });
+    return open('checkout', fields, { dataset: { storedDropdown, storedText, ...dataset }, left });
 };
 
 test('checkout: the payment carries the two values the shopper entered', () => {
@@ -1411,4 +1527,53 @@ test('checkout: destroy() stops listening for the payment', () => {
     assert.equal(page.listening(BEFORE_SUBMIT), 0);
     page.dispatch(BEFORE_SUBMIT, { detail: { paymentMethod } });
     assert.deepEqual(paymentMethod, {});
+});
+
+/** The checkout fields of a cart with a saved option and text, after the cart page left this entry. */
+const checkoutAfter = (fields, changes = {}) =>
+    checkout(
+        { [DROPDOWN]: ['door'], [TEXT]: ['Ring.', 20] },
+        {},
+        JSON.stringify({ formKey: 'key-of-the-shopper', time: Date.now() - 1000, fields, ...changes })
+    );
+const shownIn = (page) => [page.field(DROPDOWN).value, page.field(TEXT).value];
+
+test('checkout: what the shopper left on the cart page is shown and sent, once', () => {
+    const page = checkoutAfter({ [DROPDOWN]: 'neighbour', [TEXT]: 'Knock.' });
+
+    assert.deepEqual(shownIn(page), ['neighbour', 'Knock.']);
+    assert.equal(page.component.remainingChars, 14);
+    assert.equal(page.handedOver(), null);
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [DROPDOWN]: 'neighbour', [TEXT]: 'Knock.' } });
+    page.field(TEXT).value = 'Ring.';
+    assert.equal(paymentOf(page).extension_attributes[TEXT], 'Ring.', 'the store can have the other text by now');
+});
+
+test('checkout: fields the shopper emptied on the cart page are empty, and sent as empty', () => {
+    const page = checkoutAfter({ [DROPDOWN]: '', [TEXT]: '' });
+
+    assert.deepEqual(shownIn(page), ['', '']);
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [DROPDOWN]: '', [TEXT]: '' } });
+});
+
+test('checkout: an entry that is old, broken, of somebody else or refused by the browser changes nothing', () => {
+    const fields = { [TEXT]: 'Knock.' };
+    const stored = { [DROPDOWN]: ['door'], [TEXT]: ['Ring.', 20] };
+
+    for (const page of [
+        checkoutAfter(fields, { time: Date.now() - 60_000 }),
+        checkoutAfter(fields, { time: Date.now() + 60_000 }),
+        checkoutAfter(fields, { time: 'now' }),
+        checkoutAfter(fields, { formKey: 'another' }),
+        checkoutAfter(fields, { formKey: undefined }),
+        checkoutAfter(null),
+        checkoutAfter({ [DROPDOWN]: null, [TEXT]: 5 }),
+        checkoutAfter({ [DROPDOWN]: 'gone' }),
+        checkout(stored, {}, 'not JSON'),
+        checkout(stored, {}, 'null'),
+        checkout(stored, {}, null)
+    ]) {
+        assert.deepEqual(shownIn(page), ['door', 'Ring.']);
+        assert.deepEqual(paymentOf(page), {});
+    }
 });

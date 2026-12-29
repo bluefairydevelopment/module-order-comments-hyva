@@ -118,6 +118,8 @@ $saveError = (string) __('Could not save. Please try again.');
     // What a browser still sends for a page that has gone. It refuses a larger body with keepalive. Two requests under
     // way share this allowance: when a shopper leaves during a save and both together are larger, the second is lost.
     const KEEPALIVE_LIMIT = 64 * 1024;
+    // The checkout of the base module, and the checkout fields of this package, read this entry of sessionStorage.
+    const LEFT_ON_CART = 'bluefairy_order_comment_left';
 
     /*
      * This belongs to the page and not to one panel: Hyvä puts a new panel on the page whenever the cart changes, and
@@ -134,6 +136,8 @@ $saveError = (string) __('Could not save. Please try again.');
     const notices = new Map();
     // The fields whose last save was cut off by the browser's page cache, until they are edited or saved.
     const cutOff = new Set();
+    // What was handed to the checkout when the shopper began to leave, by field name.
+    let handedOver = {};
     let request = null;
     let pauseTimer = null;
     let savedTimer = null;
@@ -299,6 +303,49 @@ $saveError = (string) __('Could not save. Please try again.');
     function saveAfter(pause) {
         clearTimeout(pauseTimer);
         pauseTimer = setTimeout(() => save(false), pause);
+    }
+
+    // A browser can refuse the storage. Then the checkout shows what the store has.
+    function withStorage(action) {
+        try {
+            action(window.sessionStorage);
+        } catch (error) {
+            // Nothing is handed over.
+        }
+    }
+
+    /*
+     * The store can make the checkout page before it has the last save, so the checkout gets the values from here too.
+     * An answer does not take them back: it can come while the browser waits for a checkout page that was made before
+     * the save. The checkout removes them, or the next leaving when the shopper stayed here. Nothing is written twice:
+     * at pagehide the checkout can have read and removed the values already.
+     *
+     * The form key is a new one when somebody signs in or out, so the next person at the same computer does not see
+     * the comment.
+     */
+    function handOver() {
+        const names = [...unsaved].filter((name) => handedOver[name] !== values[name]);
+
+        if (names.length === 0) {
+            return;
+        }
+        names.forEach((name) => (handedOver[name] = values[name]));
+        const entry = { formKey: hyva.getFormKey(), time: Date.now(), fields: handedOver };
+
+        // First, because a full storage refuses the new entry and keeps the old one.
+        withStorage((storage) => storage.removeItem(LEFT_ON_CART));
+        withStorage((storage) => storage.setItem(LEFT_ON_CART, JSON.stringify(entry)));
+    }
+
+    // The store has all that is not unsaved now, and a page asked for from here on will show it.
+    function forgetHandOver() {
+        handedOver = {};
+        withStorage((storage) => storage.removeItem(LEFT_ON_CART));
+    }
+
+    function onLeaving() {
+        handOver();
+        save(true);
     }
 
     // Only fields the shopper changed are sent. The store leaves a field that is not sent as it is.
@@ -514,9 +561,13 @@ $saveError = (string) __('Could not save. Please try again.');
         }
         Alpine.store('blueFairyCartOrderComment', { isRegistered: true });
         Alpine.data('blueFairyCartOrderComment', blueFairyCartOrderComment);
+        forgetHandOver();
         // The first comes before the request for the next page. Browsers on phones often send only the second.
-        window.addEventListener('beforeunload', () => save(true));
-        window.addEventListener('pagehide', () => save(true));
+        window.addEventListener('beforeunload', () => {
+            forgetHandOver();
+            onLeaving();
+        });
+        window.addEventListener('pagehide', onLeaving);
         /*
          * The page is back from the browser's page cache, as it was left. What was not saved then was sent on leaving.
          * Sent again, it could replace a newer comment, from the checkout for example. An answer can still come. Until
@@ -526,6 +577,7 @@ $saveError = (string) __('Could not save. Please try again.');
             if (!event.persisted) {
                 return;
             }
+            forgetHandOver();
             unsaved.forEach((name) => cutOff.add(name));
             unsaved.clear();
             if (!request) {
