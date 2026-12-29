@@ -22,6 +22,8 @@ const { makeFiles, openCheckout, textItCameWith, goToPayment, placeOrder } = req
 
 const TEXT = 'Ring twice, please.';
 const DOOR = 'Leave at the door';
+/** "Proceed to Checkout" on the cart page, in Luma and in Hyvä. */
+const PROCEED = '#checkout-link-button, button[data-role="proceed-to-checkout"]';
 
 test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(900_000);
@@ -82,9 +84,11 @@ test('2 an option the merchant has just removed is not shown as picked @M2MAP-11
 });
 
 test('3 a comment that is saved after the checkout was opened is on the order @M2MAP-1197', async ({
-    page
+    page: cart
 }, testInfo) => {
-    const fields = await cartOf(page, testInfo);
+    const fields = await cartOf(cart, testInfo);
+    // In another tab, which the cart page hands nothing to: this checkout knows only what the store has.
+    const page = await cart.context().newPage();
     const saves = holdSaves();
     try {
         await write(fields, TEXT);
@@ -141,4 +145,49 @@ test('5 a shopper who goes to the checkout right after typing has the comment on
     const { thanks, number } = await placeOrder(page);
     expect(commentOfOrder({ number }), 'the order has the comment').toEqual({ option: '', text: TEXT });
     await picture(testInfo, 'ordered-at-once', thanks);
+});
+
+/**
+ * A shopper with a saved text changes it and clicks "Proceed to Checkout" at once. The store keeps every save waiting
+ * until the checkout page is there, so that page is made with the old text.
+ */
+async function changeAndProceed(page, testInfo, text) {
+    const fields = await cartOf(page, testInfo);
+    await write(fields, TEXT);
+    await expect(fields.saved).toBeVisible();
+    const again = await openCart(page, testInfo.project.name);
+    await expect(again.text).toHaveValue(TEXT);
+
+    const saves = holdSaves();
+    try {
+        await write(again, text);
+        await openCheckout(page, () => page.locator(PROCEED).click());
+        await expect.poll(saves.come, { message: 'the store has the save, and keeps it waiting' }).toBeGreaterThan(0);
+        expect(await textItCameWith(page), 'the checkout was made with the old comment').toBe(TEXT);
+        expect(saves.ended(), 'no save has ended yet').toBe(0);
+        const payment = await goToPayment(page);
+        await expect(payment.text, 'the checkout shows what the shopper left').toHaveValue(text);
+        return payment;
+    } finally {
+        saves.letGo();
+        await expect.poll(() => saves.come() - saves.ended(), { message: 'every save has ended' }).toBe(0);
+    }
+}
+
+test('6 a text emptied just before the checkout is empty there and not on the order @M2MAP-1216', async ({
+    page
+}, testInfo) => {
+    const payment = await changeAndProceed(page, testInfo, '');
+    await picture(testInfo, 'emptied-at-once', payment.step, payment.text);
+    const { number } = await placeOrder(page);
+    expect(commentOfOrder({ number }), 'the order has no comment').toEqual({ option: '', text: '' });
+});
+
+test('7 a text changed just before the checkout is the one there and on the order @M2MAP-1216', async ({
+    page
+}, testInfo) => {
+    const payment = await changeAndProceed(page, testInfo, 'Knock, please.');
+    await picture(testInfo, 'changed-at-once', payment.step, payment.text);
+    const { number } = await placeOrder(page);
+    expect(commentOfOrder({ number }), 'the order has the new comment').toEqual({ option: '', text: 'Knock, please.' });
 });

@@ -14,7 +14,7 @@
 - Cart page: a store with only the dropdown switched on now shows "Saving...", "Saved" and "Could not save. Please try again." too.
 - Cart page: when a shopper changes something while an earlier save is still running, the newest values are saved last, and the message is about them.
 - Cart page: a comment typed just before the shopper leaves the page is sent before the next page is asked for.
-- A shopper who changed or emptied a comment on the cart page and went to the checkout at once could see the old comment there, while the order got the new one or was refused for an empty required field. The checkout now shows what the shopper left on the cart page, and the order gets what the checkout shows. In Magento's default checkout this needs version 1.2.3 of Order Comments for Magento 2.
+- A shopper who changed or emptied a comment on the cart page and went to the checkout at once could see the old comment there, while the order got the new one or was refused for an empty required field. The checkout now shows what the shopper left on the cart page in the same browser tab, and the order gets what the checkout shows. In Magento's default checkout this needs version 1.2.3 of Order Comments for Magento 2.
 - Cart page: a comment that could not be saved is no longer forgotten. The message stays, and the comment is sent again with the next change, or when the shopper leaves the field or the page. An error page from the server counts as a failed save.
 - Cart page: a save without an answer counts as failed after 20 seconds.
 - Cart page: when the store says why it refused a comment, for example because the cart has expired, the shopper sees that reason.

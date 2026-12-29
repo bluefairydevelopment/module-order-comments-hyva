@@ -48,9 +48,12 @@ which a Hyvä theme without a checkout of its own hands the shopper to:
    test sees that the page was made without the comment.
 4. A comment cleared at the checkout is not on the order.
 5. A shopper who goes to the checkout right after typing has the comment on the order.
+6. A shopper empties a saved text and clicks "Proceed to Checkout" at once. The save waits in the store until the
+   checkout is there, so its page was made with the old text. It shows an empty field, and the order has no comment.
+7. The same with a changed text: the checkout shows the new one, and the order has it.
 
-These five need a base module that answers a save with what it kept, and that sends only changed fields from its
-checkout: see `--base`.
+These seven need a base module that answers a save with what it kept, that sends only changed fields from its checkout,
+and whose checkout takes over what the cart page hands it: see `--base`.
 
 Each of the tests in the first three files ends with: no error in the browser's console, no refused script, no answer that is an error.
 One page is left out of that: in `hyva-strict-cached`, the page test 5 leaves to. Magento serves it from its cache without
@@ -64,8 +67,8 @@ the hashes of its inline scripts, so the browser refuses them. It has no comment
    each field keeps its own Yes. Switched on, the same checkout has both.
 3. A comment that starts with an empty line keeps it after a reload. For Hyvä that is part of test 10 of the cart page.
 
-That is 23 tests in each of the four Hyvä themes and 3 in Luma, and the 5 with orders in the two Hyvä themes without
-the caches and in Luma: 110.
+That is 23 tests in each of the four Hyvä themes and 3 in Luma, and the 7 with orders in the two Hyvä themes without
+the caches and in Luma: 116.
 
 ## The checkout fields are not tested inside Hyvä Checkout
 
@@ -100,7 +103,7 @@ would get, runs the tests, copies the record back and drops the store. The recor
 `summary.txt`, `report/` (Playwright's report and `results.json`), `screenshots/` (`<spec>-<step>-<theme>.png`) and
 `log.txt`.
 
-The exit status is 0 only when all tests ran (110, or 36 with `--minify`), passed and have a picture, and the
+The exit status is 0 only when all tests ran (116, or 40 with `--minify`), passed and have a picture, and the
 store is gone again. A new test changes the numbers in `rig/run-folder.js` and `rig/box.sh`. When the run stops before it starts, for example because
 the rig's queue gives it no turn, the command says `NOT RUN`, keeps the exit status and leaves no folder.
 Before the first test, `rig/can-buy.js` puts the product into a cart and looks for the comment fields there. When that
@@ -113,7 +116,7 @@ The product and the comments are made up, and the copy has Magento's mail switch
 
 ### With Minify Html
 
-`--minify` runs `hyva-strict` and `luma`, 36 tests, with Magento's **Minify Html** on. Magento then takes comments and
+`--minify` runs `hyva-strict` and `luma`, 40 tests, with Magento's **Minify Html** on. Magento then takes comments and
 line breaks out of every template, which can break one. It does not do so in developer mode, so the store is put in the
 default mode. The run also fails when Magento did not make and use the minified file of one of the four templates:
 `summary.txt` has a line `minified=` for each. The setting is made in the throwaway store only, and goes with it.
@@ -124,7 +127,7 @@ default mode. The run also fails when Magento did not make and use the minified 
 | :--- | :--- | :--- |
 | `--break old-templates` | The templates from before they were written for a strict policy | Strict: all but the planted one and the order page, at "the comment fields are on the page". Permissive: the same tests, because the script throws an error on every page with the fields |
 | `--break unregistered` | The scripts are not registered with Hyvä | Strict: all but the planted one and the order page, at "the script of the comment fields has started". Permissive: none |
-| `--break unasked` | The templates from before they asked what the store had kept. Needs the `--base` of a green run | Both: `order` 1 and 2 at "the shopper is told that a part was not kept", and `checkout` 2 at "the store is told of the fields", 3 at "only the changed field is sent" and 4 at "the order has the late comment"; `cart` 14 as below, 15 at "the shopper is told how much too long it is" and 16 at "the store answers the save itself" |
+| `--break unasked` | The templates from before they asked what the store had kept. Needs the `--base` of a green run | Both: `order` 1 and 2 at "the shopper is told that a part was not kept", 6 and 7 at "the store has the save, and keeps it waiting", because these templates sent nothing on leaving; and `checkout` 2 at "the store is told of the fields", 3 at "only the changed field is sent" and 4 at "the order has the late comment"; `cart` 14 as below, 15 at "the shopper is told how much too long it is" and 16 at "the store answers the save itself" |
 | `--break unfocused` | The cart does not give the focus back after an update | Both: `cart` 14 at "the shopper is still in the text field". When it stays green, Hyvä keeps the focus by itself and that code is not needed |
 
 The break `unasked` runs the tests of `order.spec.js` too, the others do not. A break runs in `hyva-strict` and `hyva-permissive`. The exit status is 0 only when exactly these tests failed.

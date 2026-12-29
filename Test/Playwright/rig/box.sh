@@ -299,8 +299,8 @@ was_minified() {
 # page, which has no fields, and the last one, which tests the watching itself.
 #   old-templates  in the strict store no field is on the page; in the permissive one every page has errors
 #   unregistered   in the strict store the script of the fields never starts; the permissive one is as it should be
-#   unasked        in both, the two tests of what the store kept fail, three of what the payment gets, and three of
-#                  what the cart page learned later
+#   unasked        in both, the two tests of what the store kept fail, the two of a text changed just before the
+#                  checkout, three of what the payment gets, and three of what the cart page learned later
 #   unfocused      in both, only the test of a shopper who is typing when the cart updates itself
 caught() {
     local permissive reason strict theme
@@ -309,8 +309,9 @@ caught() {
         unregistered) permissive='passed=23 failed=0' reason='the script of the comment fields has started' ;;
         unasked)
             for theme in hyva-strict hyva-permissive; do
-                grep -qx "$theme: passed=20 failed=8 skipped=0 of total=28" "$WORK/totals" &&
+                grep -qx "$theme: passed=20 failed=10 skipped=0 of total=30" "$WORK/totals" &&
                     [ "$(grep -c "^not_passed=$theme: order .*told that a part was not kept" "$WORK/totals")" = 2 ] &&
+                    [ "$(grep -c "^not_passed=$theme: order .*the store has the save, and keeps it waiting" "$WORK/totals")" = 2 ] &&
                     grep -q "^not_passed=$theme: checkout .*the store is told of the fields" "$WORK/totals" &&
                     grep -q "^not_passed=$theme: checkout .*only the changed field is sent" "$WORK/totals" &&
                     grep -q "^not_passed=$theme: checkout .*the order has the late comment" "$WORK/totals" &&

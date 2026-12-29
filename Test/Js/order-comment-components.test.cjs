@@ -1545,8 +1545,13 @@ test('checkout: what the shopper left on the cart page is shown and sent, once',
     assert.equal(page.component.remainingChars, 14);
     assert.equal(page.handedOver(), null);
     assert.deepEqual(paymentOf(page), { extension_attributes: { [DROPDOWN]: 'neighbour', [TEXT]: 'Knock.' } });
+});
+
+test('checkout: putting the rendered text back is sent too, because the store can have the other one by then', () => {
+    const page = checkoutAfter({ [TEXT]: 'Knock.' });
+
     page.field(TEXT).value = 'Ring.';
-    assert.equal(paymentOf(page).extension_attributes[TEXT], 'Ring.', 'the store can have the other text by now');
+    assert.deepEqual(paymentOf(page), { extension_attributes: { [TEXT]: 'Ring.' } });
 });
 
 test('checkout: fields the shopper emptied on the cart page are empty, and sent as empty', () => {

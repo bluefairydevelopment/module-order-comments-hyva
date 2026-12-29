@@ -32,8 +32,9 @@ async function makeFiles(browser) {
     await page.close();
 }
 
-async function openCheckout(page) {
-    await page.goto('/checkout/');
+/** The shopper goes to the checkout, by its address or as `go` does. */
+async function openCheckout(page, go = () => page.goto('/checkout/')) {
+    await go();
     await until(page, 'the address can be filled in', () => {
         const isThere = (name) =>
             window['require']('uiRegistry').has(
