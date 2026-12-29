@@ -10,6 +10,7 @@ namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 
 use BlueFairy\OrderComments\Model\Config\ConfigProvider;
 use BlueFairy\OrderComments\Model\Quote\CurrentComment;
+use DOMXPath;
 use Magento\Quote\Api\Data\PaymentInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -80,13 +81,16 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
     #[DataProvider('bothTemplates')]
     public function testOnlyARequiredFieldIsMarkedRequired(string $template): void
     {
-        $required = $this->page($this->render($template, ['isDropdownRequired' => true]));
-        self::assertSame(1, $required->query('//select[@required]')->length);
-        self::assertSame(0, $required->query('//textarea[@required]')->length);
-
-        $required = $this->page($this->render($template, ['isTextRequired' => true]));
-        self::assertSame(0, $required->query('//select[@required]')->length);
-        self::assertSame(1, $required->query('//textarea[@required]')->length);
+        // Hyvä draws a red outline round an emptied "required" field. The cart page may be left with one.
+        $mark = $template === 'cart' ? '@aria-required="true"' : '@required';
+        foreach (['isDropdownRequired' => [1, 0], 'isTextRequired' => [0, 1]] as $on => $counts) {
+            $page = $this->page($this->render($template, [$on => true]));
+            self::assertSame($counts, [
+                $page->query("//select[{$mark}]")->length,
+                $page->query("//textarea[{$mark}]")->length,
+            ], $on);
+            self::assertSame($template === 'cart' ? 0 : 1, $page->query('//*[@required]')->length, $on);
+        }
     }
 
     /**
@@ -115,16 +119,33 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
     #[DataProvider('bothTemplates')]
     public function testTheTextIsDescribedByItsCounter(string $template): void
     {
+        $describing = static function (DOMXPath $page, string $field): array {
+            $ids = (string) $page->evaluate("string(//{$field}/@aria-describedby)");
+            $texts = [];
+            foreach ($ids === '' ? [] : explode(' ', $ids) as $id) {
+                self::assertSame(1, $page->query('//*[@id="' . $id . '"]')->length, $id);
+                $texts[] = (string) $page->evaluate('string(//*[@id="' . $id . '"])');
+            }
+
+            return $texts;
+        };
         $page = $this->page($this->render($template));
-        $id = $page->evaluate('string(//textarea/@aria-describedby)');
-        self::assertNotSame('', $id);
-        self::assertStringContainsString(
-            'characters remaining',
-            $page->evaluate('string(//*[@id="' . $id . '"])')
+        self::assertStringContainsString('characters remaining', $describing($page, 'textarea')[0]);
+        $limit = $page->query('//textarea/following-sibling::span[@aria-live="polite"][@x-text="limitMessage"]');
+        self::assertSame(1, $limit->length, 'the limit is announced');
+        self::assertStringStartsWith(
+            'You have reached the limit of ',
+            $page->evaluate('string(//*[@x-data]/@data-limit-reached)')
         );
 
+        // On the cart page a message about the save belongs to both fields.
         $free = $this->page($this->render($template, ['getCharLimit' => 0]));
-        self::assertSame(0, $free->query('//textarea[@aria-describedby]')->length, 'there is no counter to point to');
+        self::assertSame(0, $free->query('//*[@x-text="limitMessage"]')->length);
+        foreach (['select', 'textarea'] as $field) {
+            $texts = $describing($free, $field);
+            self::assertCount($template === 'cart' ? 1 : 0, $texts, 'there is no counter to point to');
+            self::assertCount(count($texts), preg_grep('/Could not save/', $texts));
+        }
     }
 
     /**
@@ -162,7 +183,7 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         ];
         foreach ($cases as [$text, $tooLong, $left]) {
             $page = $this->page($this->render($template, ['getCharLimit' => 10], ['', $text]));
-            $counter = '//*[@id=string(//textarea/@aria-describedby)]/span';
+            $counter = '//*[@id=substring-before(concat(//textarea/@aria-describedby, " "), " ")]/span';
             $read = [];
             foreach ($page->query($counter) as $message) {
                 $read[$message->hasAttribute('hidden') ? 'hidden' : 'shown'] =

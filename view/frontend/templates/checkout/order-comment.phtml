@@ -83,6 +83,7 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
             isTooLong: false,
             isWithinLimit: true,
             tooLongMessage: '',
+            limitMessage: '',
             init() {
                 const root = this.$root;
                 const sent = new Set();
@@ -125,6 +126,10 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
             destroy() {
                 window.removeEventListener('checkout:payment:before-submit', addToPayment);
             },
+            onTextInput() {
+                this.countChars();
+                this.limitMessage = this.remainingChars === 0 ? this.$root.dataset.limitReached || '' : '';
+            },
             countChars() {
                 const text = this.$root.querySelector('[name="order_comment_text"]');
 
@@ -159,6 +164,9 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
      data-stored-text="<?= $escaper->escapeHtmlAttr($currentText) ?>"
      data-knows-offered="<?= /* @noEscape */ $knowsOffered ? '1' : '' ?>"
      data-too-long="<?= $escaper->escapeHtmlAttr(__('Your comment is %1 character(s) too long. Please shorten it.')) ?>"
+     <?php if ($charLimit > 0): ?>
+     data-limit-reached="<?= $escaper->escapeHtmlAttr(__('You have reached the limit of %1 characters.', $charLimit)) ?>"
+     <?php endif; ?>
      class="bluefairy-order-comment">
 
     <?php if ($dropdownEnabled): ?>
@@ -170,7 +178,7 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
             <div class="control">
                 <select id="order_comment_dropdown"
                         name="order_comment_dropdown"
-                        class="form-select border border-current text-gray-700"
+                        class="form-select w-full border border-current text-gray-700"
                         <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
                     <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
                     <?php foreach ($dropdownValues as $option): ?>
@@ -195,8 +203,8 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
                 <?php /* The browser drops one line break after the tag. Without this one it would be the shopper's. */ ?>
                 <textarea id="order_comment_text"
                           name="order_comment_text"
-                          class="form-textarea border border-current text-gray-700"
-                          @input="countChars"
+                          class="form-textarea w-full border border-current text-gray-700"
+                          @input="onTextInput"
                           <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
                           <?php if ($charLimit > 0): ?>
                               maxlength="<?= (int) $charLimit ?>"
@@ -217,6 +225,8 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
                               <?= /* @noEscape */ $charsTooMany > 0 ? '' : 'hidden' ?>
                         ><?= $charsTooMany > 0 ? $escaper->escapeHtml(__('Your comment is %1 character(s) too long. Please shorten it.', $charsTooMany)) : '' ?></span>
                     </span>
+                    <?php /* A browser cuts what is over the limit without a word. The counter is no help: it would speak at every key. */ ?>
+                    <span class="sr-only" aria-live="polite" x-text="limitMessage"></span>
                 <?php endif; ?>
             </div>
         </div>

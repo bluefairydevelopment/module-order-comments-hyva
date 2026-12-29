@@ -48,6 +48,7 @@ test('1 a text the store cut is shown as the store has it, with a message @M2MAP
     const fields = await cartOf(page, testInfo);
     await write(fields, 'Deliver <before 5pm');
     await expect(fields.cut, 'the shopper is told that a part was not kept').toBeVisible();
+    await expect(fields.cut, 'and of which field').toHaveText(/^Order instructions: Saved, but/);
     await expect(fields.saved).toBeHidden();
     await expect(fields.text).toHaveValue('Deliver ');
     await expect(fields.counter).toHaveText('112 characters remaining');
@@ -70,6 +71,7 @@ test('2 an option the merchant has just removed is not shown as picked @M2MAP-11
         configure({ 'dropdown/values': JSON.stringify(left) });
         await pick(fields, DOOR);
         await expect(fields.cut, 'the shopper is told that a part was not kept').toBeVisible();
+        await expect(fields.cut, 'and of which field').toHaveText(/^Delivery preference: Saved, but/);
         await expect(fields.saved).toBeHidden();
         await expect(fields.option).toHaveValue('');
         await picture(testInfo, 'option-was-removed', fields.panel, fields.cut);

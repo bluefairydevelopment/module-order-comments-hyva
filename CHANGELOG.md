@@ -32,6 +32,10 @@
 - Checkout: a comment that is still being saved when the checkout opens is no longer cleared by the empty field there. Only a field the shopper changed at the checkout is sent. One that was cleared is sent as empty. So is an option from the cart that the store no longer offers. One exception: with a version of Order Comments for Magento 2 that does not know the new payment attribute `order_comment_offered`, an empty required field is always sent. It then still clears a comment that was saved too late, and the shopper is asked to fill in the field.
 
 ### Changed
+- Cart page: the messages about a save are tied to the fields for screen readers, and the message that a part of a comment could not be kept names the field.
+- A screen reader announces when the character limit is reached.
+- Cart page: an emptied required field no longer gets a red outline without an explanation. The cart may be left with an empty one; the order may not.
+- Checkout: the fields are as wide as the place they are in, also with a long option on a narrow screen.
 - `composer.json` names `magento/module-quote`, which the checkout template uses, and its description names the cart page and the customer order page first.
 - The README says what a theme with its own order page template must print for the comments to appear.
 - The text area no longer has a placeholder. Its label says what it is for.

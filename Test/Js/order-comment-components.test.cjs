@@ -14,6 +14,9 @@ const vm = require('node:vm');
 
 const SAVE_ERROR = 'Could not save. Please try again.';
 const TOO_LONG = 'Your comment is %1 character(s) too long. Please shorten it.';
+const LIMIT_REACHED = 'You have reached the limit.';
+/** What the labels of the fields say. */
+const LABELS = { order_comment_dropdown: 'Delivery preference', order_comment_text: 'Order instructions' };
 const SAVE_URL = 'https://store.invalid/bluefairy_ordercomments/cart/saveComment/';
 const DROPDOWN = 'order_comment_dropdown';
 const TEXT = 'order_comment_text';
@@ -46,6 +49,7 @@ function fieldWith(name, value, maxLength, options, required, document) {
         required,
         defaultValue: isDropdown ? undefined : value,
         isConnected: true,
+        labels: [{ querySelector: () => ({ textContent: `\n    ${LABELS[name]}\n` }) }],
         ...(isDropdown ? {} : { selectionStart: 0, selectionEnd: 0, selectionDirection: 'none' }),
         focus() {
             if (this.isConnected) {
@@ -202,7 +206,7 @@ function open(
         }
 
         component.$root = {
-            dataset: { saveUrl: SAVE_URL, saveError: SAVE_ERROR, tooLong: TOO_LONG, ...dataset },
+            dataset: { saveUrl: SAVE_URL, saveError: SAVE_ERROR, tooLong: TOO_LONG, limitReached: LIMIT_REACHED, ...dataset },
             querySelector: (selector) => elements.find(({ name }) => selector === `[name="${name}"]`) || null,
             querySelectorAll: (selector) => {
                 assert.equal(selector, 'select, textarea');
@@ -661,6 +665,37 @@ test('cart: "Saved" goes away as soon as the shopper changes a field again', asy
     }
 });
 
+for (const template of ['cart', 'checkout']) {
+    test(`${template}: a screen reader hears that the limit is reached, and only when the shopper types`, () => {
+        const page = open(template, { [TEXT]: ['Ring twice', 10] });
+
+        assert.equal(page.component.remainingChars, 0);
+        assert.equal(page.component.limitMessage, '', 'nothing is said when the page opens');
+        page.type('Ring twic');
+        assert.equal(page.component.limitMessage, '');
+        page.type('Ring twice');
+        assert.equal(page.component.limitMessage, LIMIT_REACHED);
+        page.type('Ring');
+        assert.equal(page.component.limitMessage, '');
+
+        // The template has no such message without a limit.
+        const free = open(template, { [TEXT]: ['Ring'] }, { dataset: { limitReached: undefined } });
+
+        free.type('Ring twice');
+        assert.equal(free.component.limitMessage, '');
+    });
+}
+
+test('cart: a message about what was entered names the field, or both', () => {
+    const nobody = { userActivation: { hasBeenActive: false } };
+    const one = cart({ navigator: nobody, restored: { [TEXT]: 'Old text.' } });
+    const both = cart({ navigator: nobody, restored: { [DROPDOWN]: 'door', [TEXT]: 'Old text.' } });
+
+    assert.deepEqual([one.status(), one.component.fieldNames], ['restored', 'Order instructions: ']);
+    assert.deepEqual([both.status(), both.component.fieldNames], ['restored', 'Delivery preference, Order instructions: ']);
+    assert.equal(cart().component.fieldNames, '');
+});
+
 const HTML_TEXT = 'Deliver <before 5pm';
 
 test('cart: a text the store cut takes the place of what was typed, and the shopper is told', async () => {
@@ -673,6 +708,7 @@ test('cart: a text the store cut takes the place of what was typed, and the shop
     assert.equal(page.field(TEXT).value, 'Deliver ');
     assert.equal(page.component.remainingChars, 112);
     assert.equal(page.status(), 'cut');
+    assert.equal(page.component.fieldNames, 'Order instructions: ');
 
     // It stays, also on a new panel, and the stored text is not sent again.
     page.replace({ [DROPDOWN]: [''], [TEXT]: ['', 120] });
@@ -685,6 +721,7 @@ test('cart: a text the store cut takes the place of what was typed, and the shop
 
     page.type('Deliver before 5pm');
     assert.equal(page.status(), '');
+    assert.equal(page.component.fieldNames, '');
     page.component.onFieldLeft();
     page.requests[1].answer({ success: true, [TEXT]: 'Deliver before 5pm' });
     await settle();

@@ -99,8 +99,8 @@ $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
 $saveError = (string) __('Could not save. Please try again.');
 
 /*
- * "required" is what a screen reader announces. The browser does not enforce it here, because the fields are in no
- * form: the base module checks required fields when the order is placed. The asterisk is for the eye only.
+ * aria-required, and not "required": Hyvä gives an emptied "required" field a red outline, and the cart page may be left
+ * with an empty one. The base module checks required fields when the order is placed. The asterisk is for the eye only.
  */
 ?>
 <script>
@@ -422,6 +422,22 @@ $saveError = (string) __('Could not save. Please try again.');
         panel.restored = status === 'restored';
         panel.error = status === 'error';
         panel.message = message;
+        panel.fieldNames = labelsOf(status);
+    }
+
+    // The labels of the fields a notice is about, to stand before it: "Delivery preference: ".
+    function labelsOf(notice) {
+        const labels = [...notices.keys()]
+            .filter((name) => notices.get(name) === notice)
+            .map((name) => {
+                const field = root.querySelector(`[name="${name}"]`);
+                const label = field && field.labels[0] && field.labels[0].querySelector('span');
+
+                return label ? label.textContent.trim() : '';
+            })
+            .filter(Boolean);
+
+        return labels.length > 0 ? `${labels.join(', ')}: ` : '';
     }
 
     function blueFairyCartOrderComment() {
@@ -436,6 +452,8 @@ $saveError = (string) __('Could not save. Please try again.');
             restored: false,
             error: false,
             message: '',
+            fieldNames: '',
+            limitMessage: '',
             init() {
                 panel = this;
                 root = this.$root;
@@ -457,6 +475,7 @@ $saveError = (string) __('Could not save. Please try again.');
             onTextInput() {
                 change(this.$event.target, TYPING_PAUSE);
                 this.countChars();
+                this.limitMessage = this.remainingChars === 0 ? this.$root.dataset.limitReached || '' : '';
             },
             // Without a change since the last save this does nothing. After a failed save it tries again.
             onFieldLeft() {
@@ -530,6 +549,9 @@ $saveError = (string) __('Could not save. Please try again.');
      data-save-url="<?= $escaper->escapeUrl($saveUrl) ?>"
      data-save-error="<?= $escaper->escapeHtmlAttr($saveError) ?>"
      data-too-long="<?= $escaper->escapeHtmlAttr(__('Your comment is %1 character(s) too long. Please shorten it.')) ?>"
+     <?php if ($charLimit > 0): ?>
+     data-limit-reached="<?= $escaper->escapeHtmlAttr(__('You have reached the limit of %1 characters.', $charLimit)) ?>"
+     <?php endif; ?>
      class="bluefairy-order-comment mt-6 mb-6 p-4 bg-white border border-gray-300 rounded-lg">
 
     <h3 class="text-lg font-semibold text-gray-800 mb-3">
@@ -548,10 +570,11 @@ $saveError = (string) __('Could not save. Please try again.');
                 <select id="cart_order_comment_dropdown"
                         name="order_comment_dropdown"
                         class="form-select w-full border border-current rounded-md px-3 py-2 text-sm text-gray-700"
+                        aria-describedby="cart_order_comment_status"
                         @change="onOptionChange"
                         @focus="onFieldEntered"
                         @blur="onFieldLeft"
-                        <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
+                        <?= /* @noEscape */ $dropdownRequired ? 'aria-required="true"' : '' ?>>
                     <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
                     <?php foreach ($dropdownValues as $option): ?>
                         <?php $value = $option['value']; ?>
@@ -581,11 +604,11 @@ $saveError = (string) __('Could not save. Please try again.');
                           @input="onTextInput"
                           @focus="onFieldEntered"
                           @blur="onFieldLeft"
-                          <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
+                          <?= /* @noEscape */ $textRequired ? 'aria-required="true"' : '' ?>
                           <?php if ($charLimit > 0): ?>
                               maxlength="<?= (int) $charLimit ?>"
-                              aria-describedby="cart_order_comment_text_left"
                           <?php endif; ?>
+                          aria-describedby="<?= /* @noEscape */ $charLimit > 0 ? 'cart_order_comment_text_left ' : '' ?>cart_order_comment_status"
                 ><?= "\n" . $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
                     <?php /* :hidden and not x-show, which needs x-cloak: the count is there before Alpine has started. */ ?>
@@ -602,17 +625,19 @@ $saveError = (string) __('Could not save. Please try again.');
                               <?= /* @noEscape */ $charsTooMany > 0 ? '' : 'hidden' ?>
                         ><?= $charsTooMany > 0 ? $escaper->escapeHtml(__('Your comment is %1 character(s) too long. Please shorten it.', $charsTooMany)) : '' ?></span>
                     </span>
+                    <?php /* A browser cuts what is over the limit without a word. The counter is no help: it would speak at every key. */ ?>
+                    <span class="sr-only" aria-live="polite" x-text="limitMessage"></span>
                 <?php endif; ?>
             </div>
         </div>
     <?php endif; ?>
 
     <?php /* The space at the end is always there and keeps the height of one line. Only a message that needs a second line, on a narrow screen, moves the cart. */ ?>
-    <div class="flex justify-between mt-1" aria-live="polite">
+    <div id="cart_order_comment_status" class="flex justify-between mt-1" aria-live="polite">
         <span x-show="saving" x-cloak class="text-xs text-gray-600"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
         <span x-show="saved" x-cloak class="text-xs text-gray-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
-        <span x-show="cut" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Saved, but part of your comment could not be kept. Please check it.')) ?></span>
-        <span x-show="restored" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('The field shows what is saved in your cart. If you just entered something else, please enter it again.')) ?></span>
+        <span x-show="cut" x-cloak class="text-xs text-red-600"><span x-text="fieldNames"></span><?= $escaper->escapeHtml(__('Saved, but part of your comment could not be kept. Please check it.')) ?></span>
+        <span x-show="restored" x-cloak class="text-xs text-red-600"><span x-text="fieldNames"></span><?= $escaper->escapeHtml(__('The field shows what is saved in your cart. If you just entered something else, please enter it again.')) ?></span>
         <span x-show="error" x-cloak x-text="message" class="text-xs text-red-600"><?= $escaper->escapeHtml($saveError) ?></span>
         <span class="text-xs" aria-hidden="true">&nbsp;</span>
     </div>

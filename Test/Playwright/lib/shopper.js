@@ -102,7 +102,8 @@ function fieldsOn(page) {
         tooLong: panel.getByText('too long. Please shorten it.'),
         saving: saying('Saving...'),
         saved: saying('Saved'),
-        cut: saying('Saved, but part of your comment could not be kept. Please check it.'),
+        // After the label of the field it is about.
+        cut: panel.getByText('Saved, but part of your comment could not be kept. Please check it.'),
         failed: saying('Could not save. Please try again.')
     };
 }

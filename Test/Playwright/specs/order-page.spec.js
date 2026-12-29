@@ -38,7 +38,8 @@ test('1 a customer finds the comment on the page of the order @M2MAP-1216', asyn
     await picture(testInfo, 'order-page', panel);
     await expectClean(page, problems);
 
-    // The page to print has them too. It is only asked for: opened, it would start to print.
+    // The page to print has them too, once. It is only asked for: opened, it would start to print.
     const print = await page.request.get(`/sales/order/print/order_id/${id}/`);
-    expect(await print.text()).toContain('class="bluefairy-order-comment mt-4"');
+    const blocks = (await print.text()).match(/<[^>]*(bluefairy-order-comment|block-order-comments)[^>]*>/g);
+    expect(blocks).toEqual([expect.stringContaining('class="bluefairy-order-comment mt-4"')]);
 });
