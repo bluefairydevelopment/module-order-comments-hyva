@@ -9,6 +9,7 @@
         "php": "~8.3.0 || ~8.4.0 || ~8.5.0",
         "bluefairy/module-order-comments": "^1.2.1",
         "magento/framework": "~103.0.8",
+        "magento/module-checkout": "^100.4",
         "magento/module-quote": "^101.2",
         "hyva-themes/magento2-theme-module": "^1.5"
     },

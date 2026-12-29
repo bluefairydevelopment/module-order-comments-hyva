@@ -412,4 +412,17 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
             $this->page($this->render('cart'))->evaluate('string(//*[@x-data]/@data-save-url)')
         );
     }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testThePanelHasTheMarkOfTheCart(string $template): void
+    {
+        $marks = $this->page($this->render($template))->query('//div[@x-data]/@data-cart-mark');
+
+        self::assertCount(1, $marks);
+        self::assertSame('mark-of-the-cart', $marks->item(0)->nodeValue);
+    }
 }

@@ -11,6 +11,7 @@ namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 use BlueFairy\OrderComments\Model\Config\ConfigProvider;
 use BlueFairy\OrderComments\Model\Quote\CurrentComment;
 use BlueFairy\OrderComments\ViewModel\Frontend\OrderComment;
+use BlueFairy\OrderCommentsHyva\ViewModel\CartMark;
 use BlueFairy\OrderCommentsHyva\ViewModel\CommentFields;
 use DOMDocument;
 use DOMXPath;
@@ -163,6 +164,12 @@ trait RendersTheTemplates
                     HyvaCsp::class => $this->csp,
                     // The real one: what it makes of the settings is on the page.
                     CommentFields::class => new CommentFields(),
+                    CartMark::class => new class {
+                        public function get(): string
+                        {
+                            return 'mark-of-the-cart';
+                        }
+                    },
                     default => throw new LogicException('the template asked for ' . $class),
                 };
             }

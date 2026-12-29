@@ -11,6 +11,7 @@
 
 declare(strict_types=1);
 
+use BlueFairy\OrderCommentsHyva\ViewModel\CartMark;
 use BlueFairy\OrderCommentsHyva\ViewModel\CommentFields;
 use Hyva\Theme\ViewModel\HyvaCsp;
 use Magento\Quote\Api\Data\PaymentExtensionInterface;
@@ -60,6 +61,8 @@ if (!$dropdownEnabled && !$textEnabled) {
     return;
 }
 
+$cartMark = $viewModels->require(CartMark::class)->get();
+
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
@@ -81,17 +84,19 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
 
     /*
      * What the shopper left on the cart page when the store may not have had it yet, by field name, and only once. An
-     * entry that is old, broken or of somebody who has signed in or out since does not count.
+     * entry that is old, broken or of another cart or customer does not count, and none does without a mark.
      */
-    function takeFromCart() {
+    function takeFromCart(cartMark) {
         try {
             const written = window.sessionStorage.getItem(LEFT_ON_CART);
 
             window.sessionStorage.removeItem(LEFT_ON_CART);
-            const { formKey, time, fields } = JSON.parse(written) || {};
+            const { cart, time, fields } = JSON.parse(written) || {};
             const age = Date.now() - time;
 
-            return (formKey === hyva.getFormKey() && age >= 0 && age < LEFT_COUNTS_FOR && fields) || {};
+            const isOurs = Boolean(cartMark) && cart === cartMark;
+
+            return (isOurs && age >= 0 && age < LEFT_COUNTS_FOR && fields) || {};
         } catch (error) {
             return {};
         }
@@ -141,7 +146,7 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
                         payment.extension_attributes = Object.assign(payment.extension_attributes || {}, attributes);
                     }
                 };
-                const left = takeFromCart();
+                const left = takeFromCart(root.dataset.cartMark);
 
                 root.querySelectorAll('select, textarea').forEach((field) => {
                     const { name, value: rendered } = field;
@@ -201,6 +206,7 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
 <div x-data="blueFairyOrderComment"
      data-stored-dropdown="<?= $escaper->escapeHtmlAttr($currentDropdown) ?>"
      data-stored-text="<?= $escaper->escapeHtmlAttr($currentText) ?>"
+     data-cart-mark="<?= $escaper->escapeHtmlAttr($cartMark) ?>"
      data-knows-offered="<?= /* @noEscape */ $knowsOffered ? '1' : '' ?>"
      data-too-long="<?= $escaper->escapeHtmlAttr(__('Your comment is %1 character(s) too long. Please shorten it.')) ?>"
      <?php if ($charLimit > 0): ?>

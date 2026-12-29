@@ -228,6 +228,7 @@ function open(
                 saveError: SAVE_ERROR,
                 tooLong: TOO_LONG,
                 limitReached: LIMIT_REACHED,
+                cartMark: 'mark-of-the-cart',
                 ...dataset
             },
             querySelector: (selector) => elements.find(({ name }) => selector === `[name="${name}"]`) || null,
@@ -251,9 +252,11 @@ function open(
         handedOver() {
             const entry = JSON.parse(stored[LEFT_ON_CART] || 'null');
 
-            assert.ok(!entry || (entry.formKey === 'key-of-the-shopper' && Date.now() - entry.time < 60_000));
+            assert.ok(!entry || (entry.cart === 'mark-of-the-cart' && Date.now() - entry.time < 60_000));
             return entry && entry.fields;
         },
+        /** The entry as it is stored. */
+        written: () => stored[LEFT_ON_CART],
         /** As the checkout does. */
         takeHandOver: () => delete stored[LEFT_ON_CART],
         listening: (name) => listeners[name]?.size || 0,
@@ -1348,7 +1351,7 @@ function leavePage(page) {
     page.dispatch('pagehide');
 }
 
-test('cart: leaving hands what is not saved to the checkout, a cleared field too, and nothing else', () => {
+test('cart: leaving hands what was edited to the checkout, a cleared field too, and nothing else', () => {
     const page = savedCart({ left: '"earlier"' });
 
     assert.equal(page.handedOver(), null, 'the entry of an earlier visit is gone');
@@ -1380,7 +1383,7 @@ test('cart: leaving hands over a save that is under way, and one that has failed
     assert.deepEqual(page.handedOver(), { [TEXT]: 'Knock.' });
 });
 
-test('cart: an answer while the browser waits for the checkout takes nothing back, the next leaving does', async () => {
+test('cart: what is confirmed is handed over for 20 seconds more, because the checkout can be older', async () => {
     const page = savedCart();
 
     page.type('');
@@ -1392,8 +1395,58 @@ test('cart: an answer while the browser waits for the checkout takes nothing bac
     assert.deepEqual(page.handedOver(), { [TEXT]: '' });
 
     // The shopper stayed, as after a download.
+    page.clock.pass(19_999);
+    leavePage(page);
+    assert.deepEqual(page.handedOver(), { [TEXT]: '' });
+    page.clock.pass(1);
     leavePage(page);
     assert.equal(page.handedOver(), null);
+});
+
+test('cart: an edit that is saved while the checkout loads is handed over, also when nothing was before', async () => {
+    for (const first of ['abc', null]) {
+        const page = cart();
+
+        if (first) {
+            page.type(first);
+        }
+        page.dispatch('beforeunload');
+        assert.deepEqual(page.handedOver(), first && { [TEXT]: first });
+        if (first) {
+            page.requests[0].answer({ success: true, [TEXT]: first });
+            await settle();
+        }
+        page.type('abcd');
+        page.component.onFieldLeft();
+        page.requests.at(-1).answer({ success: true, [TEXT]: 'abcd' });
+        await settle();
+        page.dispatch('pagehide');
+        assert.deepEqual(page.handedOver(), { [TEXT]: 'abcd' });
+    }
+});
+
+test('cart: a save answered before a browser says only "pagehide" is handed over, as the store kept it', async () => {
+    const page = savedCart();
+
+    page.type('Knock <b');
+    page.component.onFieldLeft();
+    page.requests[0].answer({ success: true, [TEXT]: 'Knock ' });
+    await settle();
+    page.dispatch('pagehide');
+    assert.deepEqual(page.handedOver(), { [TEXT]: 'Knock ' });
+});
+
+test("cart: the entry is written as the base module's checkout reads it", () => {
+    const page = savedCart();
+
+    page.pick('');
+    page.type('Ring\ntwice');
+    leavePage(page);
+    // The base module's own test has the same line.
+    assert.equal(
+        page.written().replace(/"time":\d{13},/, '"time":1800000000000,'),
+        '{"cart":"mark-of-the-cart","time":1800000000000,"fields":{"order_comment_dropdown":"","order_comment_text":"Ring\\ntwice"}}'
+    );
 });
 
 test('cart: what the checkout has taken already is not written again when the page is hidden', () => {
@@ -1406,7 +1459,7 @@ test('cart: what the checkout has taken already is not written again when the pa
     assert.equal(page.handedOver(), null);
 });
 
-test('cart: back from the page cache, nothing is handed over until the next edit', () => {
+test('cart: back from the page cache, nothing is handed over until the next edit', async () => {
     const page = savedCart();
 
     page.type('Knock.');
@@ -1415,6 +1468,11 @@ test('cart: back from the page cache, nothing is handed over until the next edit
     assert.deepEqual(page.handedOver(), { [TEXT]: 'Knock.' });
     page.dispatch('pageshow', { persisted: true });
     assert.equal(page.handedOver(), null);
+    leavePage(page);
+    assert.equal(page.handedOver(), null);
+    // Late, to the save from before.
+    page.requests[0].answer({ success: true, [TEXT]: 'Knock.' });
+    await settle();
     leavePage(page);
     assert.equal(page.handedOver(), null, 'the checkout can have a newer comment');
     page.type('Knock.');
@@ -1530,11 +1588,11 @@ test('checkout: destroy() stops listening for the payment', () => {
 });
 
 /** The checkout fields of a cart with a saved option and text, after the cart page left this entry. */
-const checkoutAfter = (fields, changes = {}) =>
+const checkoutAfter = (fields, changes = {}, dataset = {}) =>
     checkout(
         { [DROPDOWN]: ['door'], [TEXT]: ['Ring.', 20] },
-        {},
-        JSON.stringify({ formKey: 'key-of-the-shopper', time: Date.now() - 1000, fields, ...changes })
+        dataset,
+        JSON.stringify({ cart: 'mark-of-the-cart', time: Date.now() - 1000, fields, ...changes })
     );
 const shownIn = (page) => [page.field(DROPDOWN).value, page.field(TEXT).value];
 
@@ -1561,7 +1619,7 @@ test('checkout: fields the shopper emptied on the cart page are empty, and sent 
     assert.deepEqual(paymentOf(page), { extension_attributes: { [DROPDOWN]: '', [TEXT]: '' } });
 });
 
-test('checkout: an entry that is old, broken, of somebody else or refused by the browser changes nothing', () => {
+test('checkout: an entry that is old, broken, of another cart or refused by the browser changes nothing', () => {
     const fields = { [TEXT]: 'Knock.' };
     const stored = { [DROPDOWN]: ['door'], [TEXT]: ['Ring.', 20] };
 
@@ -1569,8 +1627,10 @@ test('checkout: an entry that is old, broken, of somebody else or refused by the
         checkoutAfter(fields, { time: Date.now() - 60_000 }),
         checkoutAfter(fields, { time: Date.now() + 60_000 }),
         checkoutAfter(fields, { time: 'now' }),
-        checkoutAfter(fields, { formKey: 'another' }),
-        checkoutAfter(fields, { formKey: undefined }),
+        checkoutAfter(fields, { cart: 'another' }),
+        checkoutAfter(fields, { cart: undefined }),
+        checkoutAfter(fields, { cart: '' }, { cartMark: '' }),
+        checkoutAfter(fields, { cart: undefined }, { cartMark: undefined }),
         checkoutAfter(null),
         checkoutAfter({ [DROPDOWN]: null, [TEXT]: 5 }),
         checkoutAfter({ [DROPDOWN]: 'gone' }),

@@ -85,9 +85,14 @@ test('2 the payment gets what is in the fields @M2MAP-887', async ({ page }, tes
     await expectClean(page, problems);
 });
 
-test('3 a cleared field is sent, and one the shopper left alone is not @M2MAP-1197', async ({ page }, testInfo) => {
+test('3 a cleared field is sent, and one the shopper left alone is not @M2MAP-1197', async ({
+    page: cartPage
+}, testInfo) => {
+    await checkoutFields(cartPage, testInfo);
+    // In another tab, which the cart page hands nothing to. What it handed over is always sent.
+    const page = await cartPage.context().newPage();
     const problems = await watch(page);
-    const fields = await checkoutFields(page, testInfo);
+    const fields = await openFields(page, testInfo.project.name, STAND_IN);
     await fields.text.fill('');
 
     const { extension_attributes: sent } = await pay(page);

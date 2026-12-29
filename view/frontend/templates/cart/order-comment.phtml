@@ -13,6 +13,7 @@
 
 declare(strict_types=1);
 
+use BlueFairy\OrderCommentsHyva\ViewModel\CartMark;
 use BlueFairy\OrderCommentsHyva\ViewModel\CommentFields;
 use Hyva\Theme\ViewModel\HyvaCsp;
 
@@ -89,6 +90,8 @@ if (!$dropdownEnabled && !$textEnabled) {
     return;
 }
 
+$cartMark = $viewModels->require(CartMark::class)->get();
+
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
@@ -136,6 +139,8 @@ $saveError = (string) __('Could not save. Please try again.');
     const notices = new Map();
     // The fields whose last save was cut off by the browser's page cache, until they are edited or saved.
     const cutOff = new Set();
+    // The fields the shopper has edited since the page was shown.
+    const edited = new Set();
     // What was handed to the checkout when the shopper began to leave, by field name.
     let handedOver = {};
     let request = null;
@@ -160,6 +165,7 @@ $saveError = (string) __('Could not save. Please try again.');
         endCutOff(field.name);
         values[field.name] = field.value;
         unsaved.add(field.name);
+        edited.add(field.name);
         notices.delete(field.name);
         if (status === 'saved' || isNotice()) {
             notices.clear();
@@ -315,29 +321,29 @@ $saveError = (string) __('Could not save. Please try again.');
     }
 
     /*
-     * The store can make the checkout page before it has the last save, so the checkout gets the values from here too.
-     * An answer does not take them back: it can come while the browser waits for a checkout page that was made before
-     * the save. The checkout removes them, or the next leaving when the shopper stayed here. Nothing is written twice:
-     * at pagehide the checkout can have read and removed the values already.
+     * The store can make the checkout page before it has the last save, so the checkout gets the values from here too:
+     * those that are not confirmed, and those confirmed a moment ago, because the answer can come while the browser
+     * waits for a checkout page that was made before the save. The checkout removes them, or the next leaving when the
+     * shopper stayed here. No value is written twice: at pagehide the checkout can have read and removed it already.
      *
-     * The form key is a new one when somebody signs in or out, so the next person at the same computer does not see
-     * the comment.
+     * The mark is the store's, of the cart and its customer. The checkout takes only an entry with its own mark, so the
+     * next person at the same computer, and another website on the same domain, do not get the comment.
      */
     function handOver() {
-        const names = [...unsaved].filter((name) => handedOver[name] !== values[name]);
+        const isRecent = (name) => unsaved.has(name) || performance.now() - savedAt[name] < HTML_CAN_BE_OLD_FOR;
+        const names = [...edited].filter((name) => isRecent(name) && handedOver[name] !== values[name]);
 
         if (names.length === 0) {
             return;
         }
         names.forEach((name) => (handedOver[name] = values[name]));
-        const entry = { formKey: hyva.getFormKey(), time: Date.now(), fields: handedOver };
+        const entry = { cart: root.dataset.cartMark, time: Date.now(), fields: handedOver };
 
         // First, because a full storage refuses the new entry and keeps the old one.
         withStorage((storage) => storage.removeItem(LEFT_ON_CART));
         withStorage((storage) => storage.setItem(LEFT_ON_CART, JSON.stringify(entry)));
     }
 
-    // The store has all that is not unsaved now, and a page asked for from here on will show it.
     function forgetHandOver() {
         handedOver = {};
         withStorage((storage) => storage.removeItem(LEFT_ON_CART));
@@ -578,6 +584,8 @@ $saveError = (string) __('Could not save. Please try again.');
                 return;
             }
             forgetHandOver();
+            // The checkout can have a newer comment by now. Only what is edited from here on is handed over.
+            edited.clear();
             unsaved.forEach((name) => cutOff.add(name));
             unsaved.clear();
             if (!request) {
@@ -599,6 +607,7 @@ $saveError = (string) __('Could not save. Please try again.');
 
 <div x-data="blueFairyCartOrderComment"
      data-save-url="<?= $escaper->escapeUrl($saveUrl) ?>"
+     data-cart-mark="<?= $escaper->escapeHtmlAttr($cartMark) ?>"
      data-save-error="<?= $escaper->escapeHtmlAttr($saveError) ?>"
      data-too-long="<?= $escaper->escapeHtmlAttr(__('Your comment is %1 character(s) too long. Please shorten it.')) ?>"
      <?php if ($charLimit > 0): ?>
