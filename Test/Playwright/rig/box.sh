@@ -31,8 +31,8 @@ PHP=php$(cat "$HOME/.config/bluefairy/php-m$INSTALL") || exit 1
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 DOING='start' SUITE='not started' PACKAGE_TEXT='nothing yet' FINISHED=0 MADE_STORE=0
 export UAT_RIG=$WORK/rig.json E2E_RUN_DIR=$RUN UAT_THEMES=$THEMES UAT_ORDERS=1 UAT_BREAK=$BREAK
-# These two breaks are about the script of the fields. The orders would say nothing more.
-case $BREAK in old-templates | unregistered) UAT_ORDERS=0 ;; esac
+# These breaks are about the script of the fields. The orders would say nothing more.
+case $BREAK in old-templates | unregistered | unfocused) UAT_ORDERS=0 ;; esac
 # The specs ask more of the base module when it is that of --base.
 UAT_BASE=$(sed -n 's/^base=//p' "$WORK/revision")
 export UAT_BASE
@@ -138,11 +138,14 @@ break_it() {
     local name file
     cp -R "$WORK/package/view" "$WORK/before" || return 1
     for name in cart checkout; do
+        # Only the cart replaces its fields.
+        [ "$BREAK $name" != 'unfocused checkout' ] || continue
         file=view/frontend/templates/$name/order-comment.phtml
         case $BREAK in
             old-templates) git -C "$REPO" show "$OLD_TEMPLATES:$file" > "$WORK/package/$file" || return 1 ;;
             unasked) git -C "$REPO" show "$UNASKED_TEMPLATES:$file" > "$WORK/package/$file" || return 1 ;;
             unregistered) sed -i '/registerInlineScript/d' "$WORK/package/$file" || return 1 ;;
+            unfocused) sed -i '/^ *keepFocus();$/d' "$WORK/package/$file" || return 1 ;;
             *) echo "unknown break $BREAK"; return 1 ;;
         esac
         if diff -q "$WORK/before/${file#view/}" "$WORK/package/$file"; then
@@ -281,7 +284,7 @@ rm -rf "$RUN/test-results"
 was_minified() {
     local file made=$MINIFIED/pub/static/vendor/bluefairy source=$STORE_DIR/www/vendor/bluefairy status=0
     for file in module-order-comments/view/frontend/templates/cart/order-comment.phtml \
-        module-order-comments-hyva/view/frontend/templates/{cart,checkout}/order-comment.phtml; do
+        module-order-comments-hyva/view/frontend/templates/{cart/order-comment,checkout/order-comment,order/view/comment}.phtml; do
         if [ -s "$made/$file" ] && [ "$(wc -l < "$made/$file")" -lt "$(wc -l < "$source/$file")" ]; then
             echo "minified=$file"
         else
@@ -292,23 +295,37 @@ was_minified() {
     return "$status"
 }
 [ "${UAT_MINIFY:-0}" = 0 ] || was_minified >> "$WORK/totals" || RECORD=1
-# What each break has to do, and nothing else. In the first two, the last test of a Hyvä theme passes: it tests
-# the watching itself.
+# What each break has to do, and nothing else. In the first two, two tests of a Hyvä theme pass: the one of the order
+# page, which has no fields, and the last one, which tests the watching itself.
 #   old-templates  in the strict store no field is on the page; in the permissive one every page has errors
 #   unregistered   in the strict store the script of the fields never starts; the permissive one is as it should be
-#   unasked        in both, the two tests of what the store kept fail, and three of what the payment gets
+#   unasked        in both, the two tests of what the store kept fail, the two of a text changed just before the
+#                  checkout, three of what the payment gets, and three of what the cart page learned later
+#   unfocused      in both, only the test of a shopper who is typing when the cart updates itself
 caught() {
     local permissive reason strict theme
     case $BREAK in
-        old-templates) permissive='passed=1 failed=18' reason='the comment fields are on the page' ;;
-        unregistered) permissive='passed=19 failed=0' reason='the script of the comment fields has started' ;;
+        old-templates) permissive='passed=2 failed=21' reason='the comment fields are on the page' ;;
+        unregistered) permissive='passed=23 failed=0' reason='the script of the comment fields has started' ;;
         unasked)
             for theme in hyva-strict hyva-permissive; do
-                grep -qx "$theme: passed=19 failed=5 skipped=0 of total=24" "$WORK/totals" &&
+                grep -qx "$theme: passed=20 failed=10 skipped=0 of total=30" "$WORK/totals" &&
                     [ "$(grep -c "^not_passed=$theme: order .*told that a part was not kept" "$WORK/totals")" = 2 ] &&
+                    [ "$(grep -c "^not_passed=$theme: order .*the store has the save, and keeps it waiting" "$WORK/totals")" = 2 ] &&
                     grep -q "^not_passed=$theme: checkout .*the store is told of the fields" "$WORK/totals" &&
                     grep -q "^not_passed=$theme: checkout .*only the changed field is sent" "$WORK/totals" &&
-                    grep -q "^not_passed=$theme: checkout .*the order has the late comment" "$WORK/totals" || return 1
+                    grep -q "^not_passed=$theme: checkout .*the order has the late comment" "$WORK/totals" &&
+                    grep -q "^not_passed=$theme: cart .*the shopper is still in the text field" "$WORK/totals" &&
+                    grep -q "^not_passed=$theme: cart .*the shopper is told how much too long it is" "$WORK/totals" &&
+                    grep -q "^not_passed=$theme: cart .*the store answers the save itself" "$WORK/totals" || return 1
+            done
+            [ "$SUITE" = 1 ] && [ "$RECORD" = 0 ]
+            return
+            ;;
+        unfocused)
+            for theme in hyva-strict hyva-permissive; do
+                grep -qx "$theme: passed=22 failed=1 skipped=0 of total=23" "$WORK/totals" &&
+                    grep -q "^not_passed=$theme: cart .*the shopper is still in the text field" "$WORK/totals" || return 1
             done
             [ "$SUITE" = 1 ] && [ "$RECORD" = 0 ]
             return
@@ -316,9 +333,9 @@ caught() {
     esac
     strict=$(grep '^not_passed=hyva-strict: ' "$WORK/totals")
     [ "$SUITE" = 1 ] && [ "$RECORD" = 0 ] &&
-        grep -qx 'hyva-strict: passed=1 failed=18 skipped=0 of total=19' "$WORK/totals" &&
-        grep -qx "hyva-permissive: $permissive skipped=0 of total=19" "$WORK/totals" &&
-        [ "$(grep -c "$reason" <<< "$strict")" = 18 ] && ! grep -q '^not_passed=[a-z-]*: watching ' "$WORK/totals"
+        grep -qx 'hyva-strict: passed=2 failed=21 skipped=0 of total=23' "$WORK/totals" &&
+        grep -qx "hyva-permissive: $permissive skipped=0 of total=23" "$WORK/totals" &&
+        [ "$(grep -c "$reason" <<< "$strict")" = 21 ] && ! grep -qE '^not_passed=[a-z-]*: (watching|order-page) ' "$WORK/totals"
 }
 if [ "$BREAK" = - ]; then
     STATUS=$SUITE

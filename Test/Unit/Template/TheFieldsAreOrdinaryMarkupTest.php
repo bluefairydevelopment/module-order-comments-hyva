@@ -10,6 +10,7 @@ namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 
 use BlueFairy\OrderComments\Model\Config\ConfigProvider;
 use BlueFairy\OrderComments\Model\Quote\CurrentComment;
+use DOMXPath;
 use Magento\Quote\Api\Data\PaymentInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -80,13 +81,16 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
     #[DataProvider('bothTemplates')]
     public function testOnlyARequiredFieldIsMarkedRequired(string $template): void
     {
-        $required = $this->page($this->render($template, ['isDropdownRequired' => true]));
-        self::assertSame(1, $required->query('//select[@required]')->length);
-        self::assertSame(0, $required->query('//textarea[@required]')->length);
-
-        $required = $this->page($this->render($template, ['isTextRequired' => true]));
-        self::assertSame(0, $required->query('//select[@required]')->length);
-        self::assertSame(1, $required->query('//textarea[@required]')->length);
+        // Hyvä draws a red outline round an emptied "required" field. The cart page may be left with one.
+        $mark = $template === 'cart' ? '@aria-required="true"' : '@required';
+        foreach (['isDropdownRequired' => [1, 0], 'isTextRequired' => [0, 1]] as $on => $counts) {
+            $page = $this->page($this->render($template, [$on => true]));
+            self::assertSame($counts, [
+                $page->query("//select[{$mark}]")->length,
+                $page->query("//textarea[{$mark}]")->length,
+            ], $on);
+            self::assertSame($template === 'cart' ? 0 : 1, $page->query('//*[@required]')->length, $on);
+        }
     }
 
     /**
@@ -115,16 +119,33 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
     #[DataProvider('bothTemplates')]
     public function testTheTextIsDescribedByItsCounter(string $template): void
     {
+        $describing = static function (DOMXPath $page, string $field): array {
+            $ids = (string) $page->evaluate("string(//{$field}/@aria-describedby)");
+            $texts = [];
+            foreach ($ids === '' ? [] : explode(' ', $ids) as $id) {
+                self::assertSame(1, $page->query('//*[@id="' . $id . '"]')->length, $id);
+                $texts[] = (string) $page->evaluate('string(//*[@id="' . $id . '"])');
+            }
+
+            return $texts;
+        };
         $page = $this->page($this->render($template));
-        $id = $page->evaluate('string(//textarea/@aria-describedby)');
-        self::assertNotSame('', $id);
-        self::assertStringContainsString(
-            'characters remaining',
-            $page->evaluate('string(//*[@id="' . $id . '"])')
+        self::assertStringContainsString('characters remaining', $describing($page, 'textarea')[0]);
+        $limit = $page->query('//textarea/following-sibling::span[@aria-live="polite"][@x-text="limitMessage"]');
+        self::assertSame(1, $limit->length, 'the limit is announced');
+        self::assertStringStartsWith(
+            'You have reached the limit of ',
+            $page->evaluate('string(//*[@x-data]/@data-limit-reached)')
         );
 
+        // On the cart page a message about the save belongs to both fields.
         $free = $this->page($this->render($template, ['getCharLimit' => 0]));
-        self::assertSame(0, $free->query('//textarea[@aria-describedby]')->length, 'there is no counter to point to');
+        self::assertSame(0, $free->query('//*[@x-text="limitMessage"]')->length);
+        foreach (['select', 'textarea'] as $field) {
+            $texts = $describing($free, $field);
+            self::assertCount($template === 'cart' ? 1 : 0, $texts, 'there is no counter to point to');
+            self::assertCount(count($texts), preg_grep('/Could not save/', $texts));
+        }
     }
 
     /**
@@ -142,6 +163,113 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
         }
     }
 
+    /**
+     * The store cuts what is over the limit, so the shopper reads how much that is, and not that nothing is left. The
+     * limit was lowered after the comment was stored. The store counts an emoji as one.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testATextOverTheLimitSaysHowMuchTooLongItIs(string $template): void
+    {
+        $cases = [
+            ['Ring twice.', 'Your comment is 1 character(s) too long. Please shorten it.', '0 characters remaining'],
+            ["Ring\r\ntwice \u{1F381}", 'Your comment is 2 character(s) too long. Please shorten it.', '0 characters remaining'],
+            ['Ring twice', '', '0 characters remaining'],
+            // Ten for the store and eleven for the browser: nothing is cut, and nothing more can be typed.
+            ["Ring here\u{1F381}", '', '0 characters remaining'],
+            ['Ring', '', '6 characters remaining'],
+        ];
+        foreach ($cases as [$text, $tooLong, $left]) {
+            $page = $this->page($this->render($template, ['getCharLimit' => 10], ['', $text]));
+            $counter = '//*[@id=substring-before(concat(//textarea/@aria-describedby, " "), " ")]/span';
+            $read = [];
+            foreach ($page->query($counter) as $message) {
+                $read[$message->hasAttribute('hidden') ? 'hidden' : 'shown'] =
+                    trim((string) preg_replace('/\s+/', ' ', $message->textContent));
+            }
+            self::assertSame(
+                $tooLong === '' ? ['shown' => $left, 'hidden' => ''] : ['hidden' => $left, 'shown' => $tooLong],
+                $read,
+                $text
+            );
+            self::assertNotSame('', $this->textIn($page), 'the comment is still there to be shortened');
+        }
+        self::assertSame(
+            'Your comment is %1 character(s) too long. Please shorten it.',
+            $page->evaluate('string(//*[@x-data]/@data-too-long)')
+        );
+    }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testAnOptionWithoutALabelShowsItsValueAndABlankOneIsLeftOut(string $template): void
+    {
+        $rows = [
+            ['value' => 'door', 'label' => ' '],
+            ['value' => '', 'label' => ''],
+            ['value' => '', 'label' => 'Ask me'],
+            ['value' => 'neighbour'],
+            ['value' => 'gate', 'label' => 'At the gate'],
+        ];
+        $page = $this->page($this->render($template, ['getDropdownValues' => $rows]));
+        $options = [];
+        foreach ($page->query('//select/option') as $option) {
+            $options[] = [$option->getAttribute('value'), $option->textContent];
+        }
+        self::assertSame(
+            [
+                ['', 'Please select...'], ['door', 'door'], ['', 'Ask me'], ['neighbour', 'neighbour'],
+                ['gate', 'At the gate'],
+            ],
+            $options
+        );
+        self::assertSame(0, $page->query('//option[@selected]')->length, 'nothing is stored, so nothing is chosen');
+
+        // With only blank rows there is nothing to choose from, and the field is not there.
+        $blank = $this->page($this->render($template, ['getDropdownValues' => [['value' => '', 'label' => ' ']]]));
+        self::assertSame(0, $blank->query('//select')->length);
+        self::assertSame(1, $blank->query('//textarea')->length);
+    }
+
+    /**
+     * Choosing a row without a value stores nothing, so with only such rows nobody could fill the field in.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testADropdownWithoutAnOptionToStoreIsNotRequired(string $template): void
+    {
+        foreach (['' => 0, 'ask' => 1] as $value => $expected) {
+            $page = $this->page($this->render($template, [
+                'isDropdownRequired' => true,
+                'getDropdownValues' => [['value' => $value, 'label' => 'Ask me']],
+            ]));
+            self::assertSame(1, $page->query('//select')->length);
+            $mark = $template === 'cart' ? '@aria-required="true"' : '@required';
+            self::assertSame($expected, $page->query("//select[{$mark}]")->length);
+        }
+    }
+
+    /**
+     * The label says what the field is for. A text in the field is gone with the first key, and is hard to read.
+     *
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testTheTextHasNoPlaceholder(string $template): void
+    {
+        $page = $this->page($this->render($template));
+        self::assertSame(1, $page->query('//textarea')->length);
+        self::assertSame(0, $page->query('//textarea[@placeholder]')->length);
+    }
+
     /** Text of at least 4.5:1 on the white panel. text-gray-400 has 2.5:1 and text-green-600 3.3:1. */
     public function testTheSmallTextOfTheCartIsDarkEnough(): void
     {
@@ -152,7 +280,10 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
             $colours[] = $colour[0] ?? '';
         }
         self::assertSame(
-            ['text-gray-600', 'text-gray-600', 'text-green-700', 'text-red-600', 'text-red-600', 'text-red-600'],
+            [
+                'text-gray-600', 'text-red-600',
+                'text-gray-600', 'text-gray-700', 'text-red-600', 'text-red-600', 'text-red-600',
+            ],
             $colours
         );
     }
@@ -280,5 +411,18 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
             'https://store.invalid/bluefairy_ordercomments/cart/saveComment/',
             $this->page($this->render('cart'))->evaluate('string(//*[@x-data]/@data-save-url)')
         );
+    }
+
+    /**
+     * @dataProvider bothTemplates
+     * @param string $template
+     */
+    #[DataProvider('bothTemplates')]
+    public function testThePanelHasTheMarkOfTheCart(string $template): void
+    {
+        $marks = $this->page($this->render($template))->query('//div[@x-data]/@data-cart-mark');
+
+        self::assertCount(1, $marks);
+        self::assertSame('mark-of-the-cart', $marks->item(0)->nodeValue);
     }
 }

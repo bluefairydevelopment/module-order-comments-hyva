@@ -13,6 +13,8 @@
 
 declare(strict_types=1);
 
+use BlueFairy\OrderCommentsHyva\ViewModel\CartMark;
+use BlueFairy\OrderCommentsHyva\ViewModel\CommentFields;
 use Hyva\Theme\ViewModel\HyvaCsp;
 
 /** @var \BlueFairy\OrderComments\Model\Config\ConfigProvider|null $viewModel */
@@ -62,8 +64,8 @@ $currentText     = $commentValues?->getText() ?? '';
  * BOTH switches, not just isShowOnCart(). system.xml declares show_on_cart as depending on
  * enabled, but `depends` only hides the field in the admin form - it does not clear the
  * stored value. A store that had the feature on and later set "Enable Order Comments" to No
- * keeps show_on_cart = 1, and this template would still render the fields. All five order
- * write paths check isEnabled() and refuse, so without this gate the shopper would type a
+ * keeps show_on_cart = 1, and this template would still render the fields. Every way a
+ * comment is saved checks isEnabled() and refuses, so without this gate the shopper would type a
  * fulfilment instruction that nothing can carry and nothing says so. The Hyva CHECKOUT template
  * gates on isEnabled() as well.
  */
@@ -71,11 +73,14 @@ if (!$viewModel->isEnabled() || !$viewModel->isShowOnCart()) {
     return;
 }
 
-$dropdownRequired = $viewModel->isDropdownRequired();
+/** @var CommentFields $commentFields */
+$commentFields = $viewModels->require(CommentFields::class);
+
 $dropdownLabel    = $viewModel->getDropdownLabel();
 $dropdownPlaceholder = $viewModel->getDropdownPlaceholder();
-$dropdownValues   = $viewModel->getDropdownValues();
+$dropdownValues   = $commentFields->optionsToShow($viewModel->getDropdownValues());
 $dropdownEnabled  = $viewModel->isDropdownEnabled() && $dropdownValues !== [];
+$dropdownRequired = $viewModel->isDropdownRequired() && $commentFields->hasStorableOption($dropdownValues);
 $textEnabled      = $viewModel->isTextEnabled();
 $textRequired     = $viewModel->isTextRequired();
 $textLabel        = $viewModel->getTextLabel();
@@ -85,22 +90,20 @@ if (!$dropdownEnabled && !$textEnabled) {
     return;
 }
 
+$cartMark = $viewModels->require(CartMark::class)->get();
+
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
-// Counted as the browser counts: a line break is one character, and one such as an emoji is two.
-$textLength = intdiv(
-    strlen((string) mb_convert_encoding(str_replace("\r\n", "\n", $currentText), 'UTF-16LE', 'UTF-8')),
-    2
-);
-$charsLeft = max(0, $charLimit - $textLength);
+$charsLeft    = $commentFields->charactersLeft($currentText, $charLimit);
+$charsTooMany = $commentFields->charactersTooMany($currentText, $charLimit);
 
 $saveUrl = $block->getUrl('bluefairy_ordercomments/cart/saveComment');
 $saveError = (string) __('Could not save. Please try again.');
 
 /*
- * "required" is what a screen reader announces. The browser does not enforce it here, because the fields are in no
- * form: the base module checks required fields when the order is placed. The asterisk is for the eye only.
+ * aria-required, and not "required": Hyvä gives an emptied "required" field a red outline, and the cart page may be left
+ * with an empty one. The base module checks required fields when the order is placed. The asterisk is for the eye only.
  */
 ?>
 <script>
@@ -118,6 +121,8 @@ $saveError = (string) __('Could not save. Please try again.');
     // What a browser still sends for a page that has gone. It refuses a larger body with keepalive. Two requests under
     // way share this allowance: when a shopper leaves during a save and both together are larger, the second is lost.
     const KEEPALIVE_LIMIT = 64 * 1024;
+    // The checkout of the base module, and the checkout fields of this package, read this entry of sessionStorage.
+    const LEFT_ON_CART = 'bluefairy_order_comment_left';
 
     /*
      * This belongs to the page and not to one panel: Hyvä puts a new panel on the page whenever the cart changes, and
@@ -134,6 +139,10 @@ $saveError = (string) __('Could not save. Please try again.');
     const notices = new Map();
     // The fields whose last save was cut off by the browser's page cache, until they are edited or saved.
     const cutOff = new Set();
+    // The fields the shopper has edited since the page was shown.
+    const edited = new Set();
+    // What was handed to the checkout when the shopper began to leave, by field name.
+    let handedOver = {};
     let request = null;
     let pauseTimer = null;
     let savedTimer = null;
@@ -141,6 +150,8 @@ $saveError = (string) __('Could not save. Please try again.');
     let message = '';
     let panel = null;
     let root = null;
+    // The field the shopper is in, also when Hyvä has just taken it off the page.
+    let focused;
 
     function change(field, pause) {
         if (!undone.has(field.name) && isPutBack()) {
@@ -154,6 +165,7 @@ $saveError = (string) __('Could not save. Please try again.');
         endCutOff(field.name);
         values[field.name] = field.value;
         unsaved.add(field.name);
+        edited.add(field.name);
         notices.delete(field.name);
         if (status === 'saved' || isNotice()) {
             notices.clear();
@@ -249,6 +261,33 @@ $saveError = (string) __('Could not save. Please try again.');
         remember(name, rendered);
     }
 
+    /*
+     * Hyvä replaces the fields when the cart changes, and the browser then puts the focus nowhere. A shopper who was in
+     * one of them goes on in the new one, at the same place in the text. Nobody else gets the focus: not a shopper who
+     * had left the field, nor one who is in another part of the page by now.
+     */
+    function keepFocus() {
+        const left = focused;
+        const isLost = left && !left.isConnected && document.activeElement === document.body;
+        const field = isLost ? root.querySelector(`[name="${left.name}"]`) : null;
+
+        if (field) {
+            field.focus({ preventScroll: true });
+            if (field.localName === 'textarea') {
+                field.setSelectionRange(left.selectionStart, left.selectionEnd, left.selectionDirection);
+            }
+        }
+        focused = [...root.querySelectorAll('select, textarea')].find((ours) => ours === document.activeElement);
+    }
+
+    // Some browsers also say "blur" for a field that is being taken off the page, or when the shopper goes to another
+    // window. Only one that is still there, and no longer has the focus, was left.
+    function forgetFocus() {
+        if (focused && focused.isConnected && document.activeElement !== focused) {
+            focused = undefined;
+        }
+    }
+
     function hasNews() {
         return [...unsaved].some((name) => !request || request.values[name] !== values[name]);
     }
@@ -272,6 +311,49 @@ $saveError = (string) __('Could not save. Please try again.');
         pauseTimer = setTimeout(() => save(false), pause);
     }
 
+    // A browser can refuse the storage. Then the checkout shows what the store has.
+    function withStorage(action) {
+        try {
+            action(window.sessionStorage);
+        } catch (error) {
+            // Nothing is handed over.
+        }
+    }
+
+    /*
+     * The store can make the checkout page before it has the last save, so the checkout gets the values from here too:
+     * those that are not confirmed, and those confirmed a moment ago, because the answer can come while the browser
+     * waits for a checkout page that was made before the save. The checkout removes them, or the next leaving when the
+     * shopper stayed here. No value is written twice: at pagehide the checkout can have read and removed it already.
+     *
+     * The mark is the store's, of the cart and its customer. The checkout takes only an entry with its own mark, so the
+     * next person at the same computer, and another website on the same domain, do not get the comment.
+     */
+    function handOver() {
+        const isRecent = (name) => unsaved.has(name) || performance.now() - savedAt[name] < HTML_CAN_BE_OLD_FOR;
+        const names = [...edited].filter((name) => isRecent(name) && handedOver[name] !== values[name]);
+
+        if (names.length === 0) {
+            return;
+        }
+        names.forEach((name) => (handedOver[name] = values[name]));
+        const entry = { cart: root.dataset.cartMark, time: Date.now(), fields: handedOver };
+
+        // First, because a full storage refuses the new entry and keeps the old one.
+        withStorage((storage) => storage.removeItem(LEFT_ON_CART));
+        withStorage((storage) => storage.setItem(LEFT_ON_CART, JSON.stringify(entry)));
+    }
+
+    function forgetHandOver() {
+        handedOver = {};
+        withStorage((storage) => storage.removeItem(LEFT_ON_CART));
+    }
+
+    function onLeaving() {
+        handOver();
+        save(true);
+    }
+
     // Only fields the shopper changed are sent. The store leaves a field that is not sent as it is.
     function send() {
         const sent = { values: {} };
@@ -290,6 +372,8 @@ $saveError = (string) __('Could not save. Please try again.');
 
         fetch(root.dataset.saveUrl, {
             method: 'POST',
+            // Without this Magento answers a form key that is no longer valid with another page, not with our message.
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
             body: body,
             signal: controller.signal,
             keepalive: body.toString().length <= KEEPALIVE_LIMIT
@@ -391,17 +475,38 @@ $saveError = (string) __('Could not save. Please try again.');
         panel.restored = status === 'restored';
         panel.error = status === 'error';
         panel.message = message;
+        panel.fieldNames = labelsOf(status);
+    }
+
+    // The labels of the fields a notice is about, to stand before it: "Delivery preference: ".
+    function labelsOf(notice) {
+        const labels = [...notices.keys()]
+            .filter((name) => notices.get(name) === notice)
+            .map((name) => {
+                const field = root.querySelector(`[name="${name}"]`);
+                const label = field && field.labels[0] && field.labels[0].querySelector('span');
+
+                return label ? label.textContent.trim() : '';
+            })
+            .filter(Boolean);
+
+        return labels.length > 0 ? `${labels.join(', ')}: ` : '';
     }
 
     function blueFairyCartOrderComment() {
         return {
             remainingChars: 0,
+            isTooLong: false,
+            isWithinLimit: true,
+            tooLongMessage: '',
             saving: false,
             saved: false,
             cut: false,
             restored: false,
             error: false,
             message: '',
+            fieldNames: '',
+            limitMessage: '',
             init() {
                 panel = this;
                 root = this.$root;
@@ -411,6 +516,7 @@ $saveError = (string) __('Could not save. Please try again.');
                     .forEach(fill);
                 this.countChars();
                 updatePanel();
+                keepFocus();
             },
             // Alpine calls this for the old panel before init() of the new one.
             destroy() {
@@ -422,17 +528,30 @@ $saveError = (string) __('Could not save. Please try again.');
             onTextInput() {
                 change(this.$event.target, TYPING_PAUSE);
                 this.countChars();
+                this.limitMessage = this.remainingChars === 0 ? this.$root.dataset.limitReached || '' : '';
             },
             // Without a change since the last save this does nothing. After a failed save it tries again.
             onFieldLeft() {
                 save(false);
+                // When the browser is done with what took the focus away.
+                Promise.resolve().then(forgetFocus);
+            },
+            onFieldEntered() {
+                focused = this.$event.target;
             },
             countChars() {
                 const text = this.$root.querySelector('[name="order_comment_text"]');
 
-                if (text && text.maxLength > 0) {
-                    this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                if (!text || text.maxLength <= 0) {
+                    return;
                 }
+                // The store counts an emoji as one character, the browser as two. The store's count is the limit.
+                const excess = text.value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '_').length - text.maxLength;
+
+                this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                this.isTooLong = excess > 0;
+                this.isWithinLimit = !this.isTooLong;
+                this.tooLongMessage = this.isTooLong ? this.$root.dataset.tooLong.replace('%1', excess) : '';
             }
         };
     }
@@ -448,9 +567,13 @@ $saveError = (string) __('Could not save. Please try again.');
         }
         Alpine.store('blueFairyCartOrderComment', { isRegistered: true });
         Alpine.data('blueFairyCartOrderComment', blueFairyCartOrderComment);
+        forgetHandOver();
         // The first comes before the request for the next page. Browsers on phones often send only the second.
-        window.addEventListener('beforeunload', () => save(true));
-        window.addEventListener('pagehide', () => save(true));
+        window.addEventListener('beforeunload', () => {
+            forgetHandOver();
+            onLeaving();
+        });
+        window.addEventListener('pagehide', onLeaving);
         /*
          * The page is back from the browser's page cache, as it was left. What was not saved then was sent on leaving.
          * Sent again, it could replace a newer comment, from the checkout for example. An answer can still come. Until
@@ -460,6 +583,9 @@ $saveError = (string) __('Could not save. Please try again.');
             if (!event.persisted) {
                 return;
             }
+            forgetHandOver();
+            // The checkout can have a newer comment by now. Only what is edited from here on is handed over.
+            edited.clear();
             unsaved.forEach((name) => cutOff.add(name));
             unsaved.clear();
             if (!request) {
@@ -481,13 +607,19 @@ $saveError = (string) __('Could not save. Please try again.');
 
 <div x-data="blueFairyCartOrderComment"
      data-save-url="<?= $escaper->escapeUrl($saveUrl) ?>"
+     data-cart-mark="<?= $escaper->escapeHtmlAttr($cartMark) ?>"
      data-save-error="<?= $escaper->escapeHtmlAttr($saveError) ?>"
-     class="bluefairy-order-comment mt-6 mb-6 p-5 bg-white border border-gray-300 rounded-lg">
+     data-too-long="<?= $escaper->escapeHtmlAttr(__('Your comment is %1 character(s) too long. Please shorten it.')) ?>"
+     <?php if ($charLimit > 0): ?>
+     data-limit-reached="<?= $escaper->escapeHtmlAttr(__('You have reached the limit of %1 characters.', $charLimit)) ?>"
+     <?php endif; ?>
+     class="bluefairy-order-comment mt-6 mb-6 p-4 bg-white border border-gray-300 rounded-lg">
 
     <h3 class="text-lg font-semibold text-gray-800 mb-3">
         <?= $escaper->escapeHtml(__('Order Comments')) ?>
     </h3>
 
+    <?php /* border-current is the colour of the text in the field. Hyvä's own gray-400 has 2.6:1 on white. */ ?>
     <?php if ($dropdownEnabled): ?>
         <div class="field order-comment-dropdown mb-4">
             <label class="label block mb-1 text-sm font-medium text-gray-700"
@@ -498,16 +630,18 @@ $saveError = (string) __('Could not save. Please try again.');
             <div class="control">
                 <select id="cart_order_comment_dropdown"
                         name="order_comment_dropdown"
-                        class="form-select w-full border border-gray-300 rounded-md px-3 py-2 text-sm"
+                        class="form-select w-full border border-current rounded-md px-3 py-2 text-sm text-gray-700"
+                        aria-describedby="cart_order_comment_status"
                         @change="onOptionChange"
+                        @focus="onFieldEntered"
                         @blur="onFieldLeft"
-                        <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
+                        <?= /* @noEscape */ $dropdownRequired ? 'aria-required="true"' : '' ?>>
                     <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
                     <?php foreach ($dropdownValues as $option): ?>
-                        <?php $value = (string) ($option['value'] ?? ''); ?>
+                        <?php $value = $option['value']; ?>
                         <option value="<?= $escaper->escapeHtmlAttr($value) ?>"
                             <?= /* @noEscape */ $value !== '' && $value === $currentDropdown ? 'selected' : '' ?>
-                        ><?= $escaper->escapeHtml((string) ($option['label'] ?? '')) ?></option>
+                        ><?= $escaper->escapeHtml($option['label']) ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -527,32 +661,44 @@ $saveError = (string) __('Could not save. Please try again.');
                 <textarea id="cart_order_comment_text"
                           name="order_comment_text"
                           rows="3"
-                          class="form-textarea w-full border border-gray-300 rounded-md px-3 py-2 text-sm resize-y"
+                          class="form-textarea w-full border border-current rounded-md px-3 py-2 text-sm text-gray-700"
                           @input="onTextInput"
+                          @focus="onFieldEntered"
                           @blur="onFieldLeft"
-                          <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
+                          <?= /* @noEscape */ $textRequired ? 'aria-required="true"' : '' ?>
                           <?php if ($charLimit > 0): ?>
                               maxlength="<?= (int) $charLimit ?>"
-                              aria-describedby="cart_order_comment_text_left"
                           <?php endif; ?>
-                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions or notes for your order...')) ?>"
+                          aria-describedby="<?= /* @noEscape */ $charLimit > 0 ? 'cart_order_comment_text_left ' : '' ?>cart_order_comment_status"
                 ><?= "\n" . $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
-                    <span id="cart_order_comment_text_left" class="text-xs text-gray-600">
-                        <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
-                        <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                    <?php /* :hidden and not x-show, which needs x-cloak: the count is there before Alpine has started. */ ?>
+                    <span id="cart_order_comment_text_left">
+                        <span class="text-xs text-gray-600"
+                              :hidden="isTooLong"
+                              <?= /* @noEscape */ $charsTooMany > 0 ? 'hidden' : '' ?>>
+                            <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
+                            <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                        </span>
+                        <span class="text-xs text-red-600"
+                              :hidden="isWithinLimit"
+                              x-text="tooLongMessage"
+                              <?= /* @noEscape */ $charsTooMany > 0 ? '' : 'hidden' ?>
+                        ><?= $charsTooMany > 0 ? $escaper->escapeHtml(__('Your comment is %1 character(s) too long. Please shorten it.', $charsTooMany)) : '' ?></span>
                     </span>
+                    <?php /* A browser cuts what is over the limit without a word. The counter is no help: it would speak at every key. */ ?>
+                    <span class="sr-only" aria-live="polite" x-text="limitMessage"></span>
                 <?php endif; ?>
             </div>
         </div>
     <?php endif; ?>
 
     <?php /* The space at the end is always there and keeps the height of one line. Only a message that needs a second line, on a narrow screen, moves the cart. */ ?>
-    <div class="flex justify-between mt-1" aria-live="polite">
+    <div id="cart_order_comment_status" class="flex justify-between mt-1" aria-live="polite">
         <span x-show="saving" x-cloak class="text-xs text-gray-600"><?= $escaper->escapeHtml(__('Saving...')) ?></span>
-        <span x-show="saved" x-cloak class="text-xs text-green-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
-        <span x-show="cut" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('Saved, but part of your comment could not be kept. Please check it.')) ?></span>
-        <span x-show="restored" x-cloak class="text-xs text-red-600"><?= $escaper->escapeHtml(__('The field shows what is saved in your cart. If you just entered something else, please enter it again.')) ?></span>
+        <span x-show="saved" x-cloak class="text-xs text-gray-700"><?= $escaper->escapeHtml(__('Saved')) ?></span>
+        <span x-show="cut" x-cloak class="text-xs text-red-600"><span x-text="fieldNames"></span><?= $escaper->escapeHtml(__('Saved, but part of your comment could not be kept. Please check it.')) ?></span>
+        <span x-show="restored" x-cloak class="text-xs text-red-600"><span x-text="fieldNames"></span><?= $escaper->escapeHtml(__('The field shows what is saved in your cart. If you just entered something else, please enter it again.')) ?></span>
         <span x-show="error" x-cloak x-text="message" class="text-xs text-red-600"><?= $escaper->escapeHtml($saveError) ?></span>
         <span class="text-xs" aria-hidden="true">&nbsp;</span>
     </div>

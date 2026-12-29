@@ -1,261 +1,389 @@
 #!/usr/bin/env bash
 #
-# pre-push for bluefairy/module-order-comments-hyva.
+# pre-push for BlueFairy Order Comments for Hyvä. The repository is one package, at its root.
 #
-# TWO JOBS, and both of them can refuse a push:
+# TWO JOBS, and both can refuse a push:
 #
-#   1. A BRANCH push that brings new commits must carry a CHANGELOG.md change.
-#      Tags are skipped here: a tag names a commit already on the branch, so the
-#      "new commits" query is empty and this rule would reject every tag push.
+#   1. A BRANCH push that brings new commits must change CHANGELOG.md. Each branch of a push is judged
+#      by itself, commit by commit, and what the commits do to the file must still be there at the end.
 #
-#   2. A TAG push must pass this package's own gates FIRST, and every tag pushed
-#      must name HEAD with a clean working tree - the gates read the working tree,
-#      and a tag on any other commit would publish bytes nobody tested.
-#      Composer validate, phpunit, phpcs and phpstan run against the tree being tagged
-#      and ANY non-zero exit refuses the push. Exit codes are read, never output.
+#   2. A TAG push is a release, and is allowed by a RECORDED VERDICT and by nothing else. The test
+#      server gates the tree on both edition pairs, Open Source (249 248) and Adobe Commerce
+#      (249c 248c). The release tool writes the outcome to a file and names that file in
+#      RIG_VERDICT when it pushes the tag. The file must name the TREE of the tag (not the commit: a
+#      squash merge makes a new commit with the same tree) and carry both pairs GREEN.
 #
-# INSTALL: this file is tracked. One line per clone, once:
+#      A documentation-only release names no pairs: the release tool says "docs-only" and what it
+#      compared with. That claim is worked out again here (judge_docs_only).
+#
+#      The package is no use without the module it extends, so a tag also needs a release of that
+#      module that composer.json allows (judge_core).
+#
+# INSTALL, once per clone:
 #
 #     git config core.hooksPath .githooks
 #
-# Test/Unit/Package/TheReleaseGateIsArmedTest refuses the suite until that is
-# done, so a clone cannot forget.
+# Test/Unit/Package/TheReleaseGateIsArmedTest fails until that is done.
 #
-# THE TOOLS COME FROM MAGENTO_ROOT. This package has no vendor/ of its own (unlike
-# module-order-comments, which pins its tools at its repository root), and
-# Test/bootstrap.php needs a Magento install with compiled DI anyway. So the hook
-# refuses a tag push without MAGENTO_ROOT rather than run the gates against
-# nothing: a phpstan run over an uncompiled root reports 0 for the wrong reason
-# and a release gate must say which
-# install it ran against.
+# A WIRED CLONE ON AN OLDER COMMIT RUNS NO HOOK. The setting names a folder of the checkout, so where a
+# commit from before this file is checked out, git finds no hook, checks nothing and does not say so. That
+# holds for every worktree of the clone: push from a checkout that has this file.
 #
-# phpcs GETS NO PATH ARGUMENT: phpcs.xml.dist names `.` itself. It includes Test/
-# and excludes docs/, docs-build/ and node_modules/. Warnings are part of the gate - the ruleset excludes only
-# formatting sniffs, so there is nothing to mute.
+# NOTHING HEAVY RUNS HERE: no phpunit, phpcs or phpstan, and no local Magento is read. There is no
+# local way to replace a missing verdict. The one thing asked over the network is which release tags the
+# remote has (released_at): anybody can make a tag here, so one that exists only here proves nothing.
 #
-# NOT A SERVER-SIDE CONTROL. `git push --no-verify`, an unwired clone, or a tag made in
-# GitHub's UI all bypass it. It stops the
-# honest mistake: tagging over a red suite without noticing.
+# CONTROL: scripts/tests/test-pre-push-verdict.sh drives this file as git does and shows every
+# refusal. Run it on the test server whenever this file changes.
 #
-# CONTROL: re-run a tag push over a deliberately red test whenever this file changes; a
-# release gate never seen to refuse is an untested instrument.
+# NOT A SERVER-SIDE CONTROL: `git push --no-verify`, an unwired clone and a tag made on GitHub's
+# website all pass it by. It stops the honest mistake.
+#
+# Neither .githooks/ nor scripts/ ships: see .gitattributes.
 
 set -u
 
-z40=0000000000000000000000000000000000000000
-has_commits=false
-changelog_updated=false
+# What `git replace` stands in for another object is seen on this machine only, and is not what is pushed.
+export GIT_NO_REPLACE_OBJECTS=1
+
+# A line git gives this hook: source, its object, target, the object the target has now. Read from the
+# right: the source is what was typed, and can hold spaces ('main@{1 day ago}').
+ref_line='^(.+) ([0-9a-f]{40}|[0-9a-f]{64}) (refs/[^ ]+) ([0-9a-f]{40}|[0-9a-f]{64})$'
+
+# is_none <object>: all zeros, which is how git writes that there is none.
+is_none() {
+    case "$1" in *[!0]*) return 1 ;; esac
+}
+
+# Git runs this file with the name and the address of the remote. Kept now: "$@" is used again below. A
+# push to an address has it for a name too, and an address can hold a password, so it is never printed.
+push_url=${2:-}
+push_name=${1:-}
+case "$push_name" in ""|*[:/@]*) push_name="the remote" ;; esac
+
+# What a GREEN line may count after its pair. Anything else there ("removed ...", "not a verdict")
+# makes it no release verdict.
+counts='(; [0-9]+ (skipped allow-listed|cases with 0 assertions))*'
+
+# The judge_ functions and released_at print "ok", or the reason to refuse. Only the word ok lets a tag through, so
+# a check that breaks off half-way refuses.
+
+# judge_gated_runs <base> <os-run> <ee-run>: do the two named gate runs show <base> gated clean and GREEN,
+# with lint blocking, on both pairs? The records are in RIG_GATE_RUNS, which the release tool sets on its
+# push.
+judge_gated_runs() {
+    local base=$1 os=${2:-} ee=${3:-} run want sum last
+    [ -n "${RIG_GATE_RUNS:-}" ] || { echo "RIG_GATE_RUNS is not set"; return; }
+    [ -n "$os" ] && [ -n "$ee" ] || { echo "the verdict names no two runs"; return; }
+    for run in "$os:249 248" "$ee:249c 248c"; do
+        want=${run#*:}; run=${run%%:*}
+        case "$run" in *[!0-9-]*|"") echo "run name $run is not a run"; return ;; esac
+        sum="$RIG_GATE_RUNS/$run/summary"
+        [ -r "$sum" ] || { echo "no record for run $run"; return; }
+        last=$(tail -n 1 "$sum")
+        printf '%s\n' "$last" | grep -qE "^VERDICT GREEN \\(installs ${want}${counts}\\)\$" \
+            || { echo "run $run is not GREEN on $want"; return; }
+        if printf '%s\n' "$last" | grep -q 'skipped allow-listed' && ! skips_approved; then
+            echo "run $run skipped tests and no approval is on record"; return
+        fi
+        grep -qx 'info lint mode: block' "$sum" || { echo "run $run did not block on lint"; return; }
+        awk -v s="$base" '$1=="info" && $2=="tree" && $4=="HEAD" && $5==s && $6=="dirty=0" {f=1} END {exit !f}' "$sum" \
+            || { echo "run $run did not gate ${base} clean"; return; }
+    done
+    echo ok
+}
+
+# skips_approved: does the release record the verdict names hold an approval of skipped tests?
+skips_approved() {
+    local record
+    record=$(sed -n 's/^release-record //p' "$RIG_VERDICT" | head -n 1)
+    [ -n "$record" ] && [ -r "$record/summary" ] || return 1
+    grep -qE '^info release skips-approved Jennifer 20[0-9]{2}-[0-9]{2}-[0-9]{2}: +[^ ]' "$record/summary"
+}
+
+# shipped_at <commit>: "<blob><TAB><path>" for each file `git archive` puts in the package there.
+# A name git cannot look up (tar prints some characters as codes) gets the commit instead, so it counts
+# as changed and never as the same. The attributes files of this person and this machine are left out: their
+# rules are not in the package, and could hide a file that changed.
+shipped_at() {
+    local f
+    GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null archive --format=tar "$1" | tar -tf - | grep -v -e '/$' -e '^$' |
+        while IFS= read -r f; do printf '%s\t%s\n' "$(git rev-parse -q --verify "$1:$f" || echo "$1")" "$f"; done | sort
+}
+
+# shipped_changes <base> <head>: the files that differ between what ships at the two, one per line. A
+# file that starts or stops shipping is a change, and so is any .gitattributes, which decides what
+# ships. --no-renames, or a moved file is named by its new path alone.
+shipped_changes() {
+    comm -3 <(shipped_at "$1") <(shipped_at "$2") | awk -F '\t' '{ print $NF }' | sort -u
+    git diff --no-renames --name-only "$1" "$2" | grep -E '(^|/)\.gitattributes$' || true
+}
+
+# released_at <commit>: does the remote this push goes to have a release tag at that very commit?
+# An annotated tag is listed twice: the line that ends in ^{} has its commit. No answer in time is no.
+released_at() {
+    local want=$1 seconds=${RIG_REMOTE_SECONDS:-20} tags
+    # 0 would mean no limit at all.
+    case "$seconds" in ""|0*|*[!0-9]*) seconds=20 ;; esac
+    [ -n "$push_url" ] || { echo "cannot be checked: git named no remote"; return; }
+    command -v perl >/dev/null || { echo "cannot be checked: perl is not installed here, and it sets the time limit"; return; }
+    # An alarm outlives exec and ends git. macOS has no timeout command.
+    tags=$(GIT_TERMINAL_PROMPT=0 perl -e 'alarm shift; exec @ARGV or exit 127' "$seconds" \
+        git ls-remote --tags -- "$push_url" </dev/null 2>/dev/null) \
+        || { echo "cannot be checked: $push_name gave no list of its tags within $seconds seconds"; return; }
+    printf '%s\n' "$tags" | grep -qE "^${want}[[:space:]]refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+(\\^\\{\\})?\$" \
+        || { echo "is not a release tag on $push_name"; return; }
+    echo ok
+}
+
+# judge_docs_only <tag-sha>: does the claim of a documentation-only release hold? Two cases, as the
+# release tool writes them:
+#   no scope       every file changed since the previous release tag, on the remote, is documentation;
+#   scope shipped  the same for the files that SHIP, since a commit whose two gate runs are shown.
+#
+# DOCUMENTATION is a file in docs/ of a type that is only read, a Markdown file in the package root, and
+# README and LICENSE there. Nothing deeper counts: Model/Docs/X.php is a class, and a picture under
+# view/ is a part of a page.
+judge_docs_only() {
+    local head=$1 base scope runs changed other gated released
+    local attributes docs='^docs/.*\.(md|txt|pdf|png|jpe?g|gif|svg|webp)$|^[^/]+\.md$|^(README|LICENSE)(\.(txt|pdf))?$'
+    base=$(awk '$1 == "docs-only-base" { print $2; exit }' "$RIG_VERDICT")
+    scope=$(awk '$1 == "docs-only-scope" { print $2; exit }' "$RIG_VERDICT")
+    runs=$(awk '$1 == "docs-only-runs" { print $2, $3; exit }' "$RIG_VERDICT")
+    # The rules of this clone alone can hide a changed file too, and git has no switch to leave them out.
+    attributes=$(git rev-parse --git-path info/attributes)
+    [ ! -s "$attributes" ] || { echo "$attributes has rules of this clone alone, which can hide a change"; return; }
+    [ -n "$base" ] || { echo "it names no base"; return; }
+    git rev-parse -q --verify "$base^{commit}" >/dev/null || { echo "its base $base cannot be read"; return; }
+    git merge-base --is-ancestor "$base" "$head" 2>/dev/null || { echo "its base $base is not an ancestor of the tag"; return; }
+    case "$scope" in
+        shipped)
+            # $runs is two words on purpose.
+            # shellcheck disable=SC2086
+            gated=$(judge_gated_runs "$base" $runs)
+            [ "$gated" = ok ] || { echo "its base $base is not shown gated: $gated"; return; }
+            # Nothing changed is fine here, but only where something ships: an archive that cannot be
+            # read looks the same as one that did not change.
+            [ -n "$(shipped_at "$head")" ] || { echo "the tag ships no files"; return; }
+            changed=$(shipped_changes "$base" "$head")
+            ;;
+        "")
+            # A release tag, because nothing else shows that the base was ever gated.
+            released=$(released_at "$(git rev-parse "$base^{commit}")")
+            [ "$released" = ok ] || { echo "its base $base ${released:-cannot be checked}"; return; }
+            changed=$(git diff --no-renames --name-only "$base" "$head") || { echo "its base $base cannot be read"; return; }
+            [ -n "$changed" ] || { echo "nothing changed since $base"; return; }
+            ;;
+        *) echo "it has an unknown scope, $scope"; return ;;
+    esac
+    other=$(printf '%s\n' "$changed" | grep -v '^$' | grep -vE "$docs" | head -n 3 | tr '\n' ' ')
+    [ -z "$other" ] || { echo "files other than documentation changed since $base: $other"; return; }
+    echo ok
+}
+
+# judge_verdict <tag-sha> <tag-name>: does RIG_VERDICT allow this tag?
+judge_verdict() {
+    local version want_tree got_tree trees not_green pair docs
+    [ -n "${RIG_VERDICT:-}" ] || { echo "RIG_VERDICT is not set, so nothing vouches for this tree."; return; }
+    [ -f "$RIG_VERDICT" ] && [ -r "$RIG_VERDICT" ] || { echo "RIG_VERDICT names $RIG_VERDICT, which cannot be read."; return; }
+    want_tree=$(git rev-parse -q --verify "$1^{tree}") || { echo "the tree of the tag cannot be read."; return; }
+    trees=$(grep -c '^tree ' "$RIG_VERDICT")
+    [ "$trees" = 1 ] || { echo "the verdict names $trees trees; it must name exactly one."; return; }
+    got_tree=$(awk '$1 == "tree" { print $2; exit }' "$RIG_VERDICT")
+    [ "$got_tree" = "$want_tree" ] \
+        || { echo "the verdict is for tree $got_tree, but the tag is tree $want_tree; it does not vouch for what is being pushed."; return; }
+    # The release tool writes the version into every verdict, before it knows which kind it will be.
+    version=$(awk '$1 == "version" { print $2 }' "$RIG_VERDICT")
+    [ "$version" = "${2#v}" ] || { echo "the verdict is for version ${version:-(none)}, but the tag is $2."; return; }
+    not_green=$(grep '^verdict ' "$RIG_VERDICT" | grep -vc '^verdict VERDICT GREEN ')
+    [ "$not_green" = 0 ] || { echo "the verdict carries $not_green line(s) that are not GREEN; one refuses the release."; return; }
+    if grep -qx 'docs-only 1' "$RIG_VERDICT"; then
+        docs=$(judge_docs_only "$1")
+        [ "$docs" = ok ] || { echo "the verdict claims a documentation-only release, but $docs."; return; }
+        echo ok
+        return
+    fi
+    for pair in "249 248" "249c 248c"; do
+        grep -qE "^verdict VERDICT GREEN \\(installs ${pair}${counts}\\)\$" "$RIG_VERDICT" \
+            || { echo "the verdict carries no GREEN pair (installs $pair); a release needs both '249 248' and '249c 248c'."; return; }
+    done
+    if grep -q '^verdict .*skipped allow-listed' "$RIG_VERDICT" && ! skips_approved; then
+        echo "the gate skipped tests, and the release record holds no approval for that."
+        return
+    fi
+    echo ok
+}
+
+# in_core <folder> <git arguments>: git in the checkout of the module this one extends. The variables git
+# sets for this hook point at this repository, whatever folder is named.
+in_core() {
+    local folder=$1
+    shift
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -C "$folder" "$@" 2>/dev/null
+}
+
+# judge_core <tag-sha>: is there a release of Order Comments that the tag's composer.json allows? Its
+# checkout is beside this one, or in the folder GATE_DEPS_ROOT, and the module is in the folder
+# OrderComments of it. Only its newest tag of that major version is read: when that one is too old, so
+# are the others.
+judge_core() {
+    local want least newest core caret='^\^([0-9]+\.[0-9]+\.[0-9]+)$'
+    want=$(git show "$1:composer.json" 2>/dev/null |
+        sed -n 's|.*"bluefairy/module-order-comments": *"\([^"]*\)".*|\1|p')
+    [[ "$want" =~ $caret ]] \
+        || { echo "composer.json asks for bluefairy/module-order-comments \"$want\", and this check reads only ^x.y.z."; return; }
+    least=${BASH_REMATCH[1]}
+    # A linked worktree can be anywhere. The folder of the main checkout is the one with siblings.
+    core=${GATE_DEPS_ROOT:-$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")}/module-order-comments
+    newest=$(in_core "$core" tag -l "v${least%%.*}.*" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+    [ -n "$newest" ] \
+        || { echo "no release tag v${least%%.*}.* in $core (GATE_DEPS_ROOT names the folder that holds it)."; return; }
+    printf '%s %s\n' "$least" "${newest#v}" | awk '{
+        split($1, least, "."); split($2, newest, ".")
+        for (i = 1; i <= 3; i++) if (least[i] + 0 != newest[i] + 0) exit !(newest[i] + 0 > least[i] + 0)
+    }' || { echo "composer.json asks for Order Comments $want, and the newest release in $core is $newest."; return; }
+    in_core "$core" show "$newest:OrderComments/composer.json" | grep -q '"name": *"bluefairy/module-order-comments"' &&
+        in_core "$core" show "$newest:OrderComments/etc/module.xml" | grep -q '<module name="BlueFairy_OrderComments"' \
+        || { echo "$newest in $core has no module BlueFairy_OrderComments in its folder OrderComments."; return; }
+    echo ok
+}
+
+# judge_branch <tip> <what the remote has>: "ok", "missing" when its new commits leave no change in
+# CHANGELOG.md, or what git could not say. A git command that fails prints nothing, which would look
+# like a push without new commits.
+judge_branch() {
+    local tip=$1 known="" commits changed="" files c before
+    # The remote may have moved to a commit this clone does not have: then only what is new here counts.
+    if ! is_none "$2" && git cat-file -e "$2^{commit}" 2>/dev/null; then known=$2; fi
+    # Not what another branch of the remote has: an entry that a merge brings in is about something else.
+    # $known is no word or one.
+    # shellcheck disable=SC2086
+    commits=$(git rev-list "$tip" --not $known --remotes 2>/dev/null) || { echo "git could not list its new commits"; return; }
+    [ -n "$commits" ] || { echo ok; return; }
+    for c in $commits; do
+        # One diff-tree PER COMMIT: given several, it compares them with each other. And not one diff of
+        # the two ends: a change and its revert would be no change. --root, or the first commit of a
+        # repository names no files. -c, or a merge names none: with it, a merge names the files that
+        # differ from ALL its parents, so what it only brought in does not count.
+        files=$(git diff-tree --no-commit-id -r -c --root --name-only "$c" 2>/dev/null) \
+            || { echo "git could not read the commit $c"; return; }
+        changed="$changed$files"$'\n'
+    done
+    # Nothing to write about: a clean merge of two branches the remote has changes no file of its own.
+    [ -n "$(printf '%s' "$changed" | tr -d '\n')" ] || { echo ok; return; }
+    printf '%s\n' "$changed" | grep -qx 'CHANGELOG\.md' || { echo missing; return; }
+
+    # An entry that was taken out again, or a file that is gone, is no entry.
+    git cat-file -e "$tip:CHANGELOG.md" 2>/dev/null || { echo missing; return; }
+    # shellcheck disable=SC2086
+    before=$(git rev-list --boundary "$tip" --not $known --remotes 2>/dev/null) || { echo "git could not list its new commits"; return; }
+    for c in $(printf '%s\n' "$before" | sed -n 's/^-//p'); do
+        git diff --quiet "$c" "$tip" -- CHANGELOG.md 2>/dev/null
+        case $? in
+            0) echo missing; return ;;
+            1) ;;
+            *) echo "git could not compare CHANGELOG.md with $c"; return ;;
+        esac
+    done
+    echo ok
+}
+
+refuse_branch() {
+    {
+        echo ""
+        echo "  Push refused: ${1}: ${2:-the branch could not be judged}."
+        echo ""
+    } >&2
+    exit 1
+}
+
+refuse_tag() {
+    {
+        echo ""
+        echo "  Tag push refused: $1"
+        echo ""
+        echo "  A tag is a release, and a release is gated on the test server, never on this machine."
+        echo "  Use the release tool's tag command (Developer Handbook): it gates the tree on both edition"
+        echo "  pairs and pushes the tag with the verdict it recorded. By hand that is:"
+        echo ""
+        echo "    gate both pairs, then RIG_VERDICT=<file> git push origin <tag>"
+        echo ""
+    } >&2
+    exit 1
+}
+
+refuse_line() {
+    {
+        echo ""
+        echo "  Push refused: this hook cannot read what git says is being pushed:"
+        echo ""
+        echo "    $1"
+        echo ""
+        echo "  Nothing was pushed. Push again with the plain name of the branch or the tag."
+        echo ""
+    } >&2
+    exit 1
+}
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+unlogged=""
 tags_pushed=""
 tag_shas=""
+tag_moved=""
 
-while read -r local_ref local_sha remote_ref remote_sha; do
-    [ "$local_sha" = "$z40" ] && continue
+while IFS= read -r line; do
+    [[ "$line" =~ $ref_line ]] || refuse_line "$line"
+    local_sha=${BASH_REMATCH[2]}; remote_ref=${BASH_REMATCH[3]}; remote_sha=${BASH_REMATCH[4]}
+    is_none "$local_sha" && continue
 
-    case "$local_ref" in
+    # A tag is known by WHERE IT LANDS: `git push origin HEAD:refs/tags/v1.2.3` has HEAD as its local
+    # ref. Every tag is kept, not the last one: `git push --tags` can carry several.
+    case "$remote_ref" in
         refs/tags/*)
-            # EVERY tag, not the last one read: `git push --tags` can carry several.
-            tags_pushed="${tags_pushed} ${local_ref#refs/tags/}"
+            tags_pushed="${tags_pushed} ${remote_ref#refs/tags/}"
             tag_shas="${tag_shas} ${local_sha}"
+            is_none "$remote_sha" || tag_moved=${remote_ref#refs/tags/}
             continue
             ;;
     esac
 
-    # A remote sha this clone has never fetched cannot be diffed against; treat it as a
-    # first push and compute the new commits instead.
-    if [ "$remote_sha" != "$z40" ] && ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
-        remote_sha=$z40
-    fi
-
-    if [ "$remote_sha" = "$z40" ]; then
-        # FAIL CLOSED: a git command that errors prints nothing, and nothing reads exactly like
-        # "no new commits" - which would skip this rule instead of enforcing it.
-        if ! new_commits=$(git log --format="%H" "$local_sha" --not --remotes); then
-            echo "  Push refused: could not list the commits being pushed (git log failed)." >&2
-            exit 1
-        fi
-        [ -z "$new_commits" ] && continue
-        # ONE diff-tree PER COMMIT: given several commits at once, diff-tree compares them
-        # against each other and printed nothing for a multi-commit push (module-order-comments).
-        changed=""
-        for c in $new_commits; do
-            if ! files=$(git diff-tree --no-commit-id -r --root --name-only "$c"); then
-                echo "  Push refused: could not read the files changed by $c (git diff-tree failed)." >&2
-                exit 1
-            fi
-            changed="${changed}${files}
-"
-        done
-    else
-        if ! changed=$(git diff --name-only "$remote_sha" "$local_sha"); then
-            echo "  Push refused: could not diff $remote_sha..$local_sha (git diff failed)." >&2
-            exit 1
-        fi
-        [ -z "$changed" ] && continue
-    fi
-
-    has_commits=true
-
-    if echo "$changed" | grep -qx 'CHANGELOG.md'; then
-        changelog_updated=true
-    fi
+    # Each branch by itself: one that has its entry does not speak for another in the same push.
+    logged=$(judge_branch "$local_sha" "$remote_sha")
+    case "$logged" in
+        ok) ;;
+        missing) unlogged="${unlogged} ${remote_ref#refs/heads/}" ;;
+        *) refuse_branch "${remote_ref#refs/heads/}" "$logged" ;;
+    esac
 done
 
-if $has_commits && ! $changelog_updated; then
-    echo "" >&2
-    echo "  Push rejected: CHANGELOG.md has not been updated." >&2
-    echo "  Add an entry to CHANGELOG.md and commit it before pushing." >&2
-    echo "" >&2
+if [ -n "$unlogged" ]; then
+    {
+        echo ""
+        echo "  Push rejected: CHANGELOG.md has not been updated."
+        echo "  Branches with new commits and no entry:${unlogged}"
+        echo "  Add an entry to CHANGELOG.md for what this changes, and commit it."
+        echo ""
+    } >&2
     exit 1
 fi
 
-if [ -n "$tags_pushed" ]; then
-    root="$(git rev-parse --show-toplevel)"
-    cd "$root" || exit 1
+[ -n "$tags_pushed" ] || exit 0
 
-    head=$(git rev-parse HEAD)
-    for sha in $tag_shas; do
-        target=$(git rev-parse "${sha}^{commit}" 2>/dev/null)
-        if [ "$target" != "$head" ]; then
-            echo "" >&2
-            echo "  Tag push refused: a tag points at ${target:-an unknown object}, but HEAD is ${head}." >&2
-            echo "  The gates measure the working tree. Check out the commit you are tagging and retry." >&2
-            echo "" >&2
-            exit 1
-        fi
-    done
-    if [ -n "$(git status --porcelain)" ]; then
-        echo "" >&2
-        echo "  Tag push refused: the working tree has uncommitted or untracked changes." >&2
-        echo "  The gates would measure them and the tag would not contain them. Commit or stash, then retry." >&2
-        echo "" >&2
-        exit 1
-    fi
+# shellcheck disable=SC2086
+set -- $tag_shas
+[ "$#" -eq 1 ] || refuse_tag "$# tags are being pushed (${tags_pushed# }); a verdict vouches for one tree, so push exactly one."
+printf '%s\n' "${tags_pushed# }" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$' \
+    || refuse_tag "${tags_pushed# } is not a version with a v before it (v1.2.3)."
+[ -z "$tag_moved" ] \
+    || refuse_tag "$tag_moved is on the remote already, and a published tag does not move; release this as a new version."
+judged=$(judge_verdict "$1" "${tags_pushed# }")
+[ "$judged" = ok ] || refuse_tag "${judged:-the verdict could not be judged.}"
+judged=$(judge_core "$1")
+[ "$judged" = ok ] || refuse_tag "${judged:-the release of Order Comments could not be judged.}"
 
-    if [ -z "${MAGENTO_ROOT:-}" ] || [ ! -x "${MAGENTO_ROOT}/vendor/bin/phpunit" ]; then
-        echo "" >&2
-        echo "  Tag push refused: MAGENTO_ROOT is not set to a Magento install with vendor/bin/phpunit." >&2
-        echo "  The gates have to run against the tree being tagged, and say which install they" >&2
-        echo "  measured it against. Export MAGENTO_ROOT and retry." >&2
-        echo "" >&2
-        exit 1
-    fi
-
-    # Exactly one tag, and it must be a version: the package is installed into the gate's Magento at
-    # that version, so a second tag would be gated as if it were the first.
-    tag_version=""
-    set -- $tags_pushed
-    if [ "$#" -eq 1 ]; then
-        v="${1#v}"
-        if echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$'; then
-            tag_version="$v"
-        fi
-    fi
-    if [ -z "$tag_version" ]; then
-        echo "" >&2
-        echo "  Tag push refused: push exactly one tag, and make it a version (x.y.z); got:${tags_pushed}." >&2
-        echo "  The package is installed into the gate's Magento at the tag's version." >&2
-        echo "" >&2
-        exit 1
-    fi
-
-    echo "pre-push: running the release gates for tag(s)${tags_pushed} against a copy of ${MAGENTO_ROOT} with this tree installed" >&2
-
-    # ONE PRIVATE DIRECTORY PER RUN, for the logs and phpstan's cache alike. Fixed names under /tmp
-    # were predictable - another local user could plant a symlink and have a gate's output truncate
-    # a file of ours.
-    run_dir=$(mktemp -d "${TMPDIR:-/tmp}/order-comments-hyva-pre-push.XXXXXX") || exit 1
-    gate_root="$run_dir/gate-root"
-    stan_tmp="$run_dir/phpstan"
-    mkdir "$stan_tmp" || exit 1
-    # The gate's Magento copy holds a full vendor/ and the source install's auth.json. It is removed
-    # on every way out of the hook (failure, Ctrl-C, success); only the logs stay on a refusal,
-    # because the refusal names them.
-    trap 'rm -rf "${run_dir:?}/gate-root"' EXIT
-    trap 'exit 130' INT TERM HUP
-
-    gate() {
-        local name="$1"; shift
-        "$@" >"$run_dir/$name.log" 2>&1
-        local status=$?
-        if [ "$status" -ne 0 ]; then
-            echo "" >&2
-            echo "  Tag push refused: ${name} exited ${status}. Log: $run_dir/${name}.log" >&2
-            echo "  A tag is a release. Fix it, or do not tag it." >&2
-            echo "" >&2
-            exit "$status"
-        fi
-        echo "pre-push: ${name} exit 0" >&2
-    }
-
-    # The install the gates run against: MAGENTO_ROOT's copy with this tree's package in it.
-    prepare_gate_root() {
-        local src="$1" dest="$2" ver="$3" others rc rel line
-        mkdir -p "$dest" || return 1
-        rsync -a --delete --exclude '/generated/' --exclude '/var/' --exclude '/pub/static/' \
-            --exclude '/dev/tests/integration/tmp/' "$src/" "$dest/" || return 1
-        mkdir -p "$dest/generated" "$dest/var" "$dest/pub/static" || return 1
-        rm -f "$dest/app/etc/env.php"
-        [ ! -e "$dest/app/etc/env.php" ] || return 1
-        cd "$dest" || return 1
-        others=$(php -r 'foreach (array_keys(json_decode(file_get_contents("composer.json"), true)["require"] ?? []) as $k) { if (strpos($k, "bluefairy/") === 0) { echo $k, " "; } }') || return 1
-        if [ -n "$others" ]; then
-            # shellcheck disable=SC2086
-            composer remove --no-interaction $others || return 1
-        fi
-        # The module this one extends is a separate repository: build it from its latest tag (not from
-        # whatever is checked out there) and install it beside this tree. GATE_DEPS_ROOT is the directory
-        # holding the sibling checkouts; it defaults to the directory this repository sits in.
-        dep_src="${GATE_DEPS_ROOT:-$(dirname "$root")}/module-order-comments"
-        dep_tag=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$dep_src" tag -l 'v[0-9]*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1); [ -n "$dep_tag" ] || { echo "MISSING DEP: no release tag in $dep_src (set GATE_DEPS_ROOT to the directory holding the sibling checkouts)"; return 1; }
-        dep_dir="$run_dir/deps/module-order-comments"
-        mkdir -p "$dep_dir" || return 1
-        env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$dep_src" archive -o "$dep_dir.tar" "$dep_tag" || return 1
-        tar -x -f "$dep_dir.tar" -C "$dep_dir" || return 1
-        dep_mod=$(sed -n 's/.*<module name="\([A-Za-z_]*\)".*/\1/p' "$dep_dir/etc/module.xml" | head -1)
-        [ -n "$dep_mod" ] || { echo "MISSING DEP: no module name in $dep_dir/etc/module.xml"; return 1; }
-        composer config "repositories.module-order-comments" \
-            "{\"type\":\"path\",\"url\":\"$dep_dir\",\"options\":{\"symlink\":false,\"versions\":{\"bluefairy/module-order-comments\":\"${dep_tag#v}\"}}}" || return 1
-        composer config "repositories.module-order-comments-hyva" \
-            "{\"type\":\"path\",\"url\":\"$root\",\"options\":{\"symlink\":false,\"versions\":{\"bluefairy/module-order-comments-hyva\":\"$ver\"}}}" || return 1
-        composer require --no-interaction "bluefairy/module-order-comments:${dep_tag#v}" "bluefairy/module-order-comments-hyva:$ver" || return 1
-        php bin/magento module:enable "$dep_mod" BlueFairy_OrderCommentsHyva || return 1
-        php -d memory_limit=6G bin/magento setup:di:compile || return 1
-        # The proof that the compile saw this module: it is enabled in the copy's module list.
-        grep -q "'BlueFairy_OrderCommentsHyva' => 1" app/etc/config.php || {
-            echo "BlueFairy_OrderCommentsHyva is not enabled in the gate root's app/etc/config.php"
-            return 1
-        }
-        # And that what was installed is this tree's bytes, not a cached or older copy.
-        [ -d "$dest/vendor/bluefairy/module-order-comments-hyva" ] || { echo "MISSING bluefairy/module-order-comments-hyva: not installed at $dest/vendor/bluefairy/module-order-comments-hyva"; return 1; }
-        diff -rq -x Test -x .git -x vendor -x node_modules "$root" "$dest/vendor/bluefairy/module-order-comments-hyva" > "$run_dir/diff.txt" 2>&1
-        rc=$?
-        [ "$rc" -le 1 ] || { echo "diff of bluefairy/module-order-comments-hyva failed (status $rc)"; return 1; }
-        if grep -q '^Files .* differ$' "$run_dir/diff.txt" || grep -q -v -e '^Only in ' -e '^Files .* differ$' "$run_dir/diff.txt"; then
-            echo "STALE bluefairy/module-order-comments-hyva: the installed copy differs from this tree"
-            return 1
-        fi
-        while IFS= read -r line; do
-            case "$line" in
-                "Only in $dest/vendor/bluefairy/module-order-comments-hyva"*)
-                    echo "STALE bluefairy/module-order-comments-hyva: $line"; return 1 ;;
-                "Only in $root"*)
-                    rel="${line#Only in $root}"; rel="${rel#/}"; case "$rel" in ": "*) rel="${rel#: }" ;; *) rel="${rel/: //}" ;; esac
-                    # A directory rule ("docs-build/ export-ignore") matches only with the trailing slash.
-                    [ ! -d "$root/$rel" ] || rel="$rel/"
-                    [ "$(git -C "$root" check-attr export-ignore -- "$rel" | sed 's/.*: //')" = "set" ] || git -C "$root" check-ignore -q -- "$rel" || { echo "STALE bluefairy/module-order-comments-hyva: $rel is in the tree but not in the install"; return 1; }
-                    ;;
-            esac
-        done < "$run_dir/diff.txt"
-        cd "$root" || return 1
-    }
-    gate prepare-gate-root prepare_gate_root "$MAGENTO_ROOT" "$gate_root" "$tag_version"
-
-    gate composer-validate composer validate --no-check-publish --quiet
-    gate phpunit env MAGENTO_ROOT="$gate_root" "$gate_root/vendor/bin/phpunit" -c phpunit.xml.dist
-    gate phpcs "$gate_root/vendor/bin/phpcs" --standard=phpcs.xml.dist -q
-    gate phpstan env MAGENTO_ROOT="$gate_root" TMPDIR="$stan_tmp" "$gate_root/vendor/bin/phpstan" analyse -c phpstan.neon.dist --no-progress --memory-limit=2G
-
-    rm -rf "$run_dir"
-fi
-
+{
+    echo "pre-push: recorded verdict accepted for tree $(git rev-parse "$1^{tree}")"
+    grep -E '^(verdict|run|docs-only-base|docs-only-runs) ' "$RIG_VERDICT" | sed 's/^/pre-push:   /'
+} >&2
 exit 0

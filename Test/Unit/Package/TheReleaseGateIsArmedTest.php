@@ -12,32 +12,16 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 /**
- * THE PACKAGE'S GATES MUST RUN BEFORE A TAG.
- *
- * The pre-push hook that runs them is `.githooks/pre-push`; a fresh clone has no hook
- * until it is wired. This test holds the three facts that decide whether the
- * gate exists at all: the hook is TRACKED, it RUNS THE GATES on a tag push, and
- * THIS CLONE is wired to it. The last one is deliberately about the environment -
- * a hook that is tracked and correct and not configured is the same as no hook,
- * and the failure message is the one-line fix.
- *
- * A test cannot push a tag, so the hook's refusal of a tag push over a red suite is
- * checked by hand whenever the hook changes.
+ * A tag of this package is a release, and .githooks/pre-push refuses one that no recorded verdict
+ * vouches for. These are the facts that decide whether that check exists at all: the hook is tracked
+ * and executable, it runs nothing heavy here, this clone is wired to it, and it refuses when it is run.
  */
 class TheReleaseGateIsArmedTest extends TestCase
 {
-    /** `env -u` for each GIT_* variable but GIT_EXEC_PATH, for commands that go through a shell. */
-    private static function cleanEnvPrefix(): string
-    {
-        $unset = '';
-        foreach (array_keys(getenv()) as $name) {
-            if (str_starts_with((string) $name, 'GIT_') && $name !== 'GIT_EXEC_PATH') {
-                $unset .= ' -u ' . escapeshellarg((string) $name);
-            }
-        }
+    private const HOOK = '.githooks/pre-push';
 
-        return 'env' . $unset;
-    }
+    /** Cases in scripts/tests/test-pre-push-verdict.sh. A case that is lost must be noticed. */
+    private const CASES = 90;
 
     private static function root(): string
     {
@@ -45,120 +29,145 @@ class TheReleaseGateIsArmedTest extends TestCase
     }
 
     /**
-     * @param list<string> $args each one shell-escaped; nothing is interpolated raw
+     * Run a command in the package root.
+     *
+     * @param string $command
+     * @return array{int, string} exit status, everything it printed
      */
-    private static function git(array $args): string
+    private static function shell(string $command): array
     {
-        $out = [];
-        $status = 0;
-        $command = 'cd ' . escapeshellarg(self::root()) . ' && git '
-            . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1';
-        // phpcs:ignore Magento2.Security.InsecureFunction -- test only: runs git or php as a child process to measure the package; no request input reaches the command
-        exec(self::cleanEnvPrefix() . ' bash -c ' . escapeshellarg($command), $out, $status);
-        if ($status !== 0) {
-            throw new RuntimeException('git ' . implode(' ', $args) . " exited {$status}: " . implode("\n", $out));
+        $pipes = [];
+        // phpcs:ignore Magento2.Security.InsecureFunction -- test only: runs git and the hook's own test; no request input reaches the command
+        $process = proc_open($command . ' 2>&1', [1 => ['pipe', 'w']], $pipes, self::root());
+        if (!is_resource($process)) {
+            throw new RuntimeException('could not run: ' . $command);
         }
-        return implode("\n", $out);
+        $out = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        // phpcs:ignore Magento2.Security.InsecureFunction -- test only: see above
+        return [proc_close($process), $out];
     }
 
-    public function testTheHookIsTrackedNotGitignored(): void
+    /** Shell source without its comment lines. */
+    private static function executableLines(string $shell): string
     {
-        $tracked = self::git(['ls-files', '--', '.githooks/pre-push']);
-        self::assertSame(
-            '.githooks/pre-push',
-            trim($tracked),
-            '.githooks/pre-push is not tracked, so a fresh clone has no release gate at all.'
-        );
-        self::assertTrue(is_executable(self::root() . '/.githooks/pre-push'), 'the hook is not executable, so git will not run it');
+        return (string) preg_replace('/^\s*#.*$/m', '', $shell);
     }
 
     /**
-     * OVER THE EXECUTABLE LINES ONLY. The first version of this test matched the
-     * whole file, and the hook's own header comment names every gate - so a hook
-     * with all four `gate` calls deleted stayed green. Comment lines are stripped first; the control below proves
-     * a comment-only mention no longer satisfies the predicate.
+     * What in a hook's source runs a gate on this machine, or reads a local Magento to do it.
+     *
+     * @param string $shell
+     * @return list<string>
      */
-    public function testTheHookRunsEveryGateOnATagPush(): void
+    private static function localGates(string $shell): array
     {
-        $code = self::executableLines((string) file_get_contents(self::root() . '/.githooks/pre-push'));
-        self::assertStringContainsString('refs/tags/', $code, 'the hook does not distinguish a tag push');
-        foreach (['phpunit', 'phpcs', 'phpstan', 'composer validate'] as $gate) {
-            self::assertMatchesRegularExpression(
-                '/^\s*gate \S+ .*' . preg_quote($gate, '/') . '/m',
-                $code,
-                "the hook no longer runs {$gate} through gate() on a tag push"
-            );
-        }
-        self::assertStringContainsString('MAGENTO_ROOT', $code, 'the hook does not require a Magento root, so phpstan would run against nothing');
-        self::assertStringContainsString(
-            'git rev-parse HEAD',
-            $code,
-            'the hook no longer checks that the tag names HEAD, so the gates can pass over a working '
-            . 'tree the tag does not contain'
+        preg_match_all(
+            '#vendor/bin/\S*|\bphp(?:unit|cs|stan)\b|\bphp\s+-\w+|\bbin/magento\b|\bgate\s*\(\)'
+            . '|\bcomposer\s+\w+|MAGENTO_ROOT|GATE_LOCAL#',
+            self::executableLines($shell),
+            $found
         );
-        self::assertStringContainsString(
-            'git status --porcelain',
-            $code,
-            'the hook no longer refuses a dirty tree, so an uncommitted fix can turn the gates green '
-            . 'for a tag that does not contain it'
+
+        return $found[0];
+    }
+
+    /** What is wrong with a clone's wiring, or null when nothing is. */
+    private static function wiringProblem(string $hooksPath, bool $hookIsTracked): ?string
+    {
+        if (!$hookIsTracked) {
+            return 'there is no tracked ' . self::HOOK . ', so every push goes out unchecked and nothing says so';
+        }
+        if ($hooksPath !== '.githooks') {
+            return "this clone's core.hooksPath is '" . $hooksPath . "', so the release check does not run here. "
+                . "Fix, once:\n\n    git config core.hooksPath .githooks\n";
+        }
+
+        return null;
+    }
+
+    public function testTheHookIsTrackedAsAnExecutableFile(): void
+    {
+        [$status, $out] = self::shell('git ls-files -s -- ' . self::HOOK);
+
+        self::assertSame(0, $status, $out);
+        self::assertMatchesRegularExpression(
+            '/^100755 [0-9a-f]+ 0\t' . preg_quote(self::HOOK, '/') . '$/',
+            trim($out),
+            'the hook is not tracked as an executable file, so git does not run it in a fresh clone'
+        );
+        self::assertTrue(
+            is_executable(self::root() . '/' . self::HOOK),
+            'the hook in this checkout is not executable, so git skips it here: chmod +x ' . self::HOOK
         );
     }
 
-    public function testACommentNamingAGateDoesNotCountAsRunningIt(): void
+    public function testNothingHeavyRunsOnTheMachineThatPushes(): void
     {
-        $specimen = "#!/usr/bin/env bash\n# this hook runs phpunit, phpcs, phpstan and composer validate\n# on refs/tags/* pushes\nexit 0\n";
-        $code = self::executableLines($specimen);
-        self::assertStringNotContainsString('phpunit', $code, 'CONTROL: the comment stripper left a gate name from a comment');
-        self::assertDoesNotMatchRegularExpression('/^\s*gate /m', $code);
+        self::assertSame([], self::localGates((string) file_get_contents(self::root() . '/' . self::HOOK)));
 
-        $real = "gate phpunit env MAGENTO_ROOT=x phpunit -c phpunit.xml.dist\n";
-        self::assertMatchesRegularExpression('/^\s*gate \S+ .*phpunit/m', self::executableLines($real), 'CONTROL: a real gate line was not recognised');
-    }
-
-    /** Shell source with every comment line and every trailing comment removed. */
-    private static function executableLines(string $shell): string
-    {
-        $kept = [];
-        foreach (explode("\n", $shell) as $line) {
-            $stripped = preg_replace('/^\s*#.*$/', '', $line);
-            if (trim((string) $stripped) !== '') {
-                $kept[] = $stripped;
-            }
-        }
-        return implode("\n", $kept);
-    }
-
-    public function testTheHookDoesNotShipToMerchants(): void
-    {
-        $attributes = (string) file_get_contents(self::root() . '/.gitattributes');
-        self::assertMatchesRegularExpression('/^\.githooks\/\s+export-ignore/m', $attributes, '.githooks/ is not export-ignored, so the release gate would ship inside the package');
-    }
-
-    public function testTheGitignoreDoesNotShipToMerchants(): void
-    {
-        $attributes = (string) file_get_contents(self::root() . '/.gitattributes');
-        self::assertMatchesRegularExpression('/^\.gitignore\s+export-ignore/m', $attributes, '.gitignore is not export-ignored, so it would ship inside the package');
+        // Control: a comment does not count, and each kind of local gate is found.
+        self::assertSame([], self::localGates("# vendor/bin/phpunit with MAGENTO_ROOT\nexit 0\n"));
+        self::assertSame(
+            ['MAGENTO_ROOT', 'vendor/bin/phpunit', 'phpstan', 'composer validate', 'GATE_LOCAL'],
+            self::localGates("\$MAGENTO_ROOT/vendor/bin/phpunit\nphpstan analyse\ncomposer validate\n[ \$GATE_LOCAL ]\n")
+        );
+        self::assertSame(
+            ['gate()', 'php -l', 'bin/magento', 'vendor/bin/"$1"'],
+            self::localGates("gate() {\nphp -l a.php\nbin/magento setup:di:compile\nvendor/bin/\"\$1\"\n}\n")
+        );
     }
 
     public function testThisCloneIsWiredToTheHook(): void
     {
-        // `git config <key>` exits 1 when the key is unset, which is the case this test
-        // exists to report; any OTHER non-zero status means git itself could not answer
-        // (not a repository, no git), and reporting that as "not wired" would be the wrong
-        // diagnosis.
-        $out = [];
-        $status = 0;
-        // phpcs:ignore Magento2.Security.InsecureFunction -- test only: runs git or php as a child process to measure the package; no request input reaches the command
-        exec(self::cleanEnvPrefix() . ' bash -c ' . escapeshellarg('cd ' . escapeshellarg(self::root()) . ' && git config core.hooksPath 2>&1'), $out, $status);
-        if ($status !== 0 && $status !== 1) {
-            throw new RuntimeException("git config core.hooksPath exited {$status}: " . implode("\n", $out));
+        [, $hooksPath] = self::shell('git config core.hooksPath');
+        [, $tracked] = self::shell('git ls-files -- ' . self::HOOK);
+        self::assertNull(self::wiringProblem(trim($hooksPath), trim($tracked) === self::HOOK));
+
+        // Control: the rule refuses an unwired clone, and one wired to a hook that is not there.
+        self::assertStringContainsString('git config core.hooksPath .githooks', (string) self::wiringProblem('', true));
+        self::assertStringContainsString('no tracked', (string) self::wiringProblem('.githooks', false));
+    }
+
+    /** None of this is for a merchant. */
+    public function testTheToolsOfTheReleaseDoNotShip(): void
+    {
+        $attributes = (string) file_get_contents(self::root() . '/.gitattributes');
+        foreach (['.githooks/', '/scripts/', '/Test/', '.gitignore', '.gitattributes', 'phpunit.xml.dist'] as $path) {
+            self::assertMatchesRegularExpression(
+                '#^' . preg_quote($path, '#') . '\s+export-ignore$#m',
+                $attributes,
+                $path . ' would ship inside the package'
+            );
         }
-        self::assertSame(
-            '.githooks',
-            trim(implode('', $out)),
-            "This clone's core.hooksPath is not .githooks, so the tracked release gate is NOT "
-            . "running for you and a tag push here is ungated. Fix, once:\n\n"
-            . "    git config core.hooksPath .githooks\n"
-        );
+    }
+
+    /** A test that skips itself, or is not finished, must not be read as one that passed. */
+    public function testTheSuiteFailsForATestThatDidNotRun(): void
+    {
+        $suite = simplexml_load_file(self::root() . '/phpunit.xml.dist');
+        self::assertNotFalse($suite);
+        $strict = ['failOnRisky', 'failOnWarning', 'failOnSkipped', 'failOnIncomplete', 'beStrictAboutTestsThatDoNotTestAnything'];
+        foreach ($strict as $setting) {
+            self::assertSame('true', (string) $suite[$setting], $setting);
+        }
+
+        // What the file says about folders is about folders that are there.
+        preg_match_all('#\bTest/\w+#', (string) file_get_contents(self::root() . '/phpunit.xml.dist'), $named);
+        self::assertContains('Test/Unit', $named[0]);
+        foreach (array_diff($named[0], ['Test/bootstrap']) as $folder) {
+            self::assertDirectoryExists(self::root() . '/' . $folder);
+        }
+    }
+
+    /**
+     * Reading the hook cannot show that it refuses; only running it can.
+     */
+    public function testTheHookRefusesEverythingButAGoodVerdictWhenItRuns(): void
+    {
+        [$status, $out] = self::shell('bash scripts/tests/test-pre-push-verdict.sh');
+
+        self::assertSame(0, $status, $out);
+        self::assertStringContainsString(sprintf('%1$d passed, 0 failed, %1$d cases', self::CASES), $out);
     }
 }

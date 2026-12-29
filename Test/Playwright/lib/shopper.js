@@ -99,9 +99,11 @@ function fieldsOn(page) {
         optionLabel: panel.locator('label[for$="order_comment_dropdown"]'),
         text: panel.locator('textarea[name="order_comment_text"]'),
         counter: panel.getByText('characters remaining'),
+        tooLong: panel.getByText('too long. Please shorten it.'),
         saving: saying('Saving...'),
         saved: saying('Saved'),
-        cut: saying('Saved, but part of your comment could not be kept. Please check it.'),
+        // After the label of the field it is about.
+        cut: panel.getByText('Saved, but part of your comment could not be kept. Please check it.'),
         failed: saying('Could not save. Please try again.')
     };
 }
@@ -259,6 +261,7 @@ module.exports = {
     CART,
     STAND_IN,
     SAVE,
+    FORM_KEY,
     watch,
     expectClean,
     fillCart,

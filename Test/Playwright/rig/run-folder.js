@@ -13,9 +13,9 @@ const fs = require('fs');
 const path = require('path');
 
 /** The tests in each Hyvä theme, in Luma, and those of order.spec.js. A new test is counted here too. */
-const HYVA_TESTS = 19;
+const HYVA_TESTS = 23;
 const LUMA_TESTS = 3;
-const ORDER_TESTS = 5;
+const ORDER_TESTS = 7;
 /** As in playwright.config.js. */
 const hasOrders = (theme) => theme === 'luma' || (!theme.endsWith('-cached') && process.env.UAT_ORDERS !== '0');
 /** What lib/shopper.js calls the pictures it attaches: this, and the step. */

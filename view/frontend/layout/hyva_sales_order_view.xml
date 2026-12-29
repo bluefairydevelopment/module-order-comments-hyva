@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * Copyright (c) 2026 Blue Fairy Development LLC. MIT licence; see LICENSE.txt.
+ */
+-->
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <body>
+        <!--
+            The block is the base module's, with its view model. Only its template and its place are changed, and
+            only for a Hyva theme.
+
+            The base module puts it after sales.order.view. In Hyva that block is the whole order, with the order
+            information in it, so the comments came last. order_top_items is the one container that Hyva's
+            order/view.phtml prints above the order information.
+        -->
+        <referenceBlock name="bluefairy.order.comment.frontend"
+                        template="BlueFairy_OrderCommentsHyva::order/view/comment.phtml"/>
+        <move element="bluefairy.order.comment.frontend" destination="order_top_items" after="-"/>
+    </body>
+</page>

@@ -1,6 +1,7 @@
 // @ts-check
 const { expect } = require('@playwright/test');
-const { fillCart } = require('./shopper');
+const { info } = require('./store');
+const { FORM_KEY, fillCart } = require('./shopper');
 
 /*
  * A guest in Luma's checkout, which a Hyvä theme without a checkout of its own gets too. Knockout draws a control and
@@ -31,8 +32,9 @@ async function makeFiles(browser) {
     await page.close();
 }
 
-async function openCheckout(page) {
-    await page.goto('/checkout/');
+/** The shopper goes to the checkout, by its address or as `go` does. */
+async function openCheckout(page, go = () => page.goto('/checkout/')) {
+    await go();
     await until(page, 'the address can be filled in', () => {
         const isThere = (name) =>
             window['require']('uiRegistry').has(
@@ -56,9 +58,18 @@ async function orderWith(page, paymentMethod) {
     const config = JSON.parse(/window\.checkoutConfig = (\{.*\});/.exec(html)?.[1] || '{}');
     const cart = config.quoteData?.entity_id;
     expect(cart, 'the checkout names the cart of the guest').toMatch(/^\w{32}$/);
+    return orderCart(page, `guest-carts/${cart}`, { email: 'guest@example.com', paymentMethod });
+}
+
+/** The same for the customer who is logged in. */
+const orderAsCustomer = (page, paymentMethod) => orderCart(page, 'carts/mine', { paymentMethod });
+
+async function orderCart(page, cart, payment) {
     const { 'street[0]': street, ...rest } = ADDRESS;
     const address = { ...rest, street: [street], region: 'Texas', region_code: 'TX', region_id: 57, country_id: 'US' };
-    const post = (what, data) => page.request.post(`/rest/default/V1/guest-carts/${cart}/${what}`, { data });
+    // With this header the API knows a customer by the session of the browser.
+    const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+    const post = (what, data) => page.request.post(`/rest/default/V1/${cart}/${what}`, { data, headers });
     const shipping = await post('shipping-information', {
         addressInformation: {
             shipping_address: address,
@@ -68,7 +79,27 @@ async function orderWith(page, paymentMethod) {
         }
     });
     expect(shipping.status(), await shipping.text()).toBe(200);
-    return post('payment-information', { email: 'guest@example.com', paymentMethod, billingAddress: address });
+    return post('payment-information', { ...payment, billingAddress: address });
+}
+
+/** A new customer, logged in with this browser. Before anything is put into the cart: a login makes a new form key. */
+async function logIn(page) {
+    const email = `customer-${Date.now()}@example.com`;
+    const password = 'Walkthrough-1-Password';
+    const { firstname, lastname } = ADDRESS;
+    const made = await page.request.post('/rest/default/V1/customers', {
+        data: { customer: { email, firstname, lastname }, password }
+    });
+    expect(made.status(), await made.text()).toBe(200);
+    await page.context().addCookies([{ name: 'form_key', value: FORM_KEY, url: info.base }]);
+    const answer = await page.request.post('/customer/account/loginPost/', {
+        form: { form_key: FORM_KEY, 'login[username]': email, 'login[password]': password }
+    });
+    expect(answer.status()).toBe(200);
+    const known = await page.request.get('/customer/account/edit/');
+    // A visitor is sent to the login page instead. The page writes the @ as &#x40;, so only the part before it is looked for.
+    expect(new URL(known.url()).pathname, 'the customer is logged in').toBe('/customer/account/edit/');
+    expect(await known.text(), 'as the new customer').toContain(email.split('@')[0]);
 }
 
 /** The address, the shipping and the way to pay. Returns the comment fields, which are beside the last. */
@@ -122,4 +153,13 @@ async function placeOrder(page) {
     return { thanks, number: String(/Your order # is:\s*(\d+)/.exec(await thanks.innerText())?.[1]) };
 }
 
-module.exports = { makeFiles, openCheckout, textItCameWith, orderWith, goToPayment, placeOrder };
+module.exports = {
+    makeFiles,
+    openCheckout,
+    textItCameWith,
+    orderWith,
+    orderAsCustomer,
+    logIn,
+    goToPayment,
+    placeOrder
+};

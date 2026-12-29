@@ -11,6 +11,8 @@
 
 declare(strict_types=1);
 
+use BlueFairy\OrderCommentsHyva\ViewModel\CartMark;
+use BlueFairy\OrderCommentsHyva\ViewModel\CommentFields;
 use Hyva\Theme\ViewModel\HyvaCsp;
 use Magento\Quote\Api\Data\PaymentExtensionInterface;
 
@@ -42,11 +44,14 @@ if (!$viewModel->isEnabled()) {
     return;
 }
 
-$dropdownRequired = $viewModel->isDropdownRequired();
+/** @var CommentFields $commentFields */
+$commentFields = $viewModels->require(CommentFields::class);
+
 $dropdownLabel    = $viewModel->getDropdownLabel();
 $dropdownPlaceholder = $viewModel->getDropdownPlaceholder();
-$dropdownValues   = $viewModel->getDropdownValues();
+$dropdownValues   = $commentFields->optionsToShow($viewModel->getDropdownValues());
 $dropdownEnabled  = $viewModel->isDropdownEnabled() && $dropdownValues !== [];
+$dropdownRequired = $viewModel->isDropdownRequired() && $commentFields->hasStorableOption($dropdownValues);
 $textEnabled      = $viewModel->isTextEnabled();
 $textRequired     = $viewModel->isTextRequired();
 $textLabel        = $viewModel->getTextLabel();
@@ -56,15 +61,13 @@ if (!$dropdownEnabled && !$textEnabled) {
     return;
 }
 
+$cartMark = $viewModels->require(CartMark::class)->get();
+
 /** @var HyvaCsp $hyvaCsp */
 $hyvaCsp = $viewModels->require(HyvaCsp::class);
 
-// Counted as the browser counts: a line break is one character, and one such as an emoji is two.
-$textLength = intdiv(
-    strlen((string) mb_convert_encoding(str_replace("\r\n", "\n", $currentText), 'UTF-16LE', 'UTF-8')),
-    2
-);
-$charsLeft = max(0, $charLimit - $textLength);
+$charsLeft    = $commentFields->charactersLeft($currentText, $charLimit);
+$charsTooMany = $commentFields->charactersTooMany($currentText, $charLimit);
 
 // Magento refuses a payment with an attribute it does not know, and an older base module does not declare this one.
 $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderCommentOffered');
@@ -75,11 +78,39 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
 (function () {
     'use strict';
 
+    // The cart page writes this entry, here and in the base module, whose js/model/cart-hand-over.js has the reasons.
+    const LEFT_ON_CART = 'bluefairy_order_comment_left';
+    const LEFT_COUNTS_FOR = 60 * 1000;
+
+    /*
+     * What the shopper left on the cart page when the store may not have had it yet, by field name, and only once. An
+     * entry that is old, broken or of another cart or customer does not count, and none does without a mark.
+     */
+    function takeFromCart(cartMark) {
+        try {
+            const written = window.sessionStorage.getItem(LEFT_ON_CART);
+
+            window.sessionStorage.removeItem(LEFT_ON_CART);
+            const { cart, time, fields } = JSON.parse(written) || {};
+            const age = Date.now() - time;
+
+            const isOurs = Boolean(cartMark) && cart === cartMark;
+
+            return (isOurs && age >= 0 && age < LEFT_COUNTS_FOR && fields) || {};
+        } catch (error) {
+            return {};
+        }
+    }
+
     function blueFairyOrderComment() {
         let addToPayment = null;
 
         return {
             remainingChars: 0,
+            isTooLong: false,
+            isWithinLimit: true,
+            tooLongMessage: '',
+            limitMessage: '',
             init() {
                 const root = this.$root;
                 const sent = new Set();
@@ -115,6 +146,23 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
                         payment.extension_attributes = Object.assign(payment.extension_attributes || {}, attributes);
                     }
                 };
+                const left = takeFromCart(root.dataset.cartMark);
+
+                root.querySelectorAll('select, textarea').forEach((field) => {
+                    const { name, value: rendered } = field;
+
+                    if (typeof left[name] !== 'string') {
+                        return;
+                    }
+                    field.value = left[name];
+                    if (field.value === left[name]) {
+                        // The store can get this value at any moment, so putting the old one back is a change too.
+                        sent.add(name);
+                    } else {
+                        // The store does not offer this option.
+                        field.value = rendered;
+                    }
+                });
                 // What this module listens for. Without this event the payment does not carry the fields.
                 window.addEventListener('checkout:payment:before-submit', addToPayment);
                 this.countChars();
@@ -122,12 +170,23 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
             destroy() {
                 window.removeEventListener('checkout:payment:before-submit', addToPayment);
             },
+            onTextInput() {
+                this.countChars();
+                this.limitMessage = this.remainingChars === 0 ? this.$root.dataset.limitReached || '' : '';
+            },
             countChars() {
                 const text = this.$root.querySelector('[name="order_comment_text"]');
 
-                if (text && text.maxLength > 0) {
-                    this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                if (!text || text.maxLength <= 0) {
+                    return;
                 }
+                // The store counts an emoji as one character, the browser as two. The store's count is the limit.
+                const excess = text.value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '_').length - text.maxLength;
+
+                this.remainingChars = Math.max(0, text.maxLength - text.value.length);
+                this.isTooLong = excess > 0;
+                this.isWithinLimit = !this.isTooLong;
+                this.tooLongMessage = this.isTooLong ? this.$root.dataset.tooLong.replace('%1', excess) : '';
             }
         };
     }
@@ -147,7 +206,12 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
 <div x-data="blueFairyOrderComment"
      data-stored-dropdown="<?= $escaper->escapeHtmlAttr($currentDropdown) ?>"
      data-stored-text="<?= $escaper->escapeHtmlAttr($currentText) ?>"
+     data-cart-mark="<?= $escaper->escapeHtmlAttr($cartMark) ?>"
      data-knows-offered="<?= /* @noEscape */ $knowsOffered ? '1' : '' ?>"
+     data-too-long="<?= $escaper->escapeHtmlAttr(__('Your comment is %1 character(s) too long. Please shorten it.')) ?>"
+     <?php if ($charLimit > 0): ?>
+     data-limit-reached="<?= $escaper->escapeHtmlAttr(__('You have reached the limit of %1 characters.', $charLimit)) ?>"
+     <?php endif; ?>
      class="bluefairy-order-comment">
 
     <?php if ($dropdownEnabled): ?>
@@ -159,14 +223,14 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
             <div class="control">
                 <select id="order_comment_dropdown"
                         name="order_comment_dropdown"
-                        class="form-select"
+                        class="form-select w-full border border-current text-gray-700"
                         <?= /* @noEscape */ $dropdownRequired ? 'required' : '' ?>>
                     <option value=""><?= $escaper->escapeHtml($dropdownPlaceholder) ?></option>
                     <?php foreach ($dropdownValues as $option): ?>
-                        <?php $value = (string) ($option['value'] ?? ''); ?>
+                        <?php $value = $option['value']; ?>
                         <option value="<?= $escaper->escapeHtmlAttr($value) ?>"
                             <?= /* @noEscape */ $value !== '' && $value === $currentDropdown ? 'selected' : '' ?>
-                        ><?= $escaper->escapeHtml((string) ($option['label'] ?? '')) ?></option>
+                        ><?= $escaper->escapeHtml($option['label']) ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -184,20 +248,30 @@ $knowsOffered = method_exists(PaymentExtensionInterface::class, 'getOrderComment
                 <?php /* The browser drops one line break after the tag. Without this one it would be the shopper's. */ ?>
                 <textarea id="order_comment_text"
                           name="order_comment_text"
-                          class="form-textarea"
-                          @input="countChars"
+                          class="form-textarea w-full border border-current text-gray-700"
+                          @input="onTextInput"
                           <?= /* @noEscape */ $textRequired ? 'required' : '' ?>
                           <?php if ($charLimit > 0): ?>
                               maxlength="<?= (int) $charLimit ?>"
                               aria-describedby="order_comment_text_left"
                           <?php endif; ?>
-                          placeholder="<?= $escaper->escapeHtmlAttr(__('Add any special instructions...')) ?>"
                 ><?= "\n" . $escaper->escapeHtmlAttr($currentText) ?></textarea>
                 <?php if ($charLimit > 0): ?>
+                    <?php /* :hidden and not x-show, which needs x-cloak: the count is there before Alpine has started. */ ?>
                     <span id="order_comment_text_left" class="order-comment-counter">
-                        <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
-                        <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                        <span :hidden="isTooLong"
+                              <?= /* @noEscape */ $charsTooMany > 0 ? 'hidden' : '' ?>>
+                            <span x-text="remainingChars"><?= (int) $charsLeft ?></span>
+                            <?= $escaper->escapeHtml(__('characters remaining')) ?>
+                        </span>
+                        <span class="text-red-600"
+                              :hidden="isWithinLimit"
+                              x-text="tooLongMessage"
+                              <?= /* @noEscape */ $charsTooMany > 0 ? '' : 'hidden' ?>
+                        ><?= $charsTooMany > 0 ? $escaper->escapeHtml(__('Your comment is %1 character(s) too long. Please shorten it.', $charsTooMany)) : '' ?></span>
                     </span>
+                    <?php /* A browser cuts what is over the limit without a word. The counter is no help: it would speak at every key. */ ?>
+                    <span class="sr-only" aria-live="polite" x-text="limitMessage"></span>
                 <?php endif; ?>
             </div>
         </div>

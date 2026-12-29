@@ -13,6 +13,7 @@ parameters:
     level: 5
     paths:
         - Observer
+        - ViewModel
         - registration.php
     excludePaths:
         - */Test/*

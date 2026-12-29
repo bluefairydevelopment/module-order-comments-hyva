@@ -4,6 +4,7 @@ const { info, CACHED, CACHED_PAGE, configure, useTheme } = require('../lib/store
 const {
     CART,
     SAVE,
+    FORM_KEY,
     watch,
     expectClean,
     fillCart,
@@ -353,5 +354,135 @@ test('13 what a shopper enters while the page is still loading is kept @M2MAP-88
 
     await page.reload();
     await expectValues(await fieldsAreReady(page, testInfo.project.name), { ...DOOR, text: TEXT });
+    await expectClean(page, problems);
+});
+
+test('14 a shopper who is typing when the cart updates itself goes on at the same place @M2MAP-1216', async ({
+    page
+}, testInfo) => {
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    // The field that has the focus, and where the caret is in it.
+    const place = () =>
+        page.evaluate(() => {
+            const field = /** @type {any} */ (document.activeElement);
+            return { field: field?.getAttribute('name') ?? '', caret: field?.selectionStart ?? null };
+        });
+
+    // The store has made the new cart, and the browser gets it while the shopper is in the field.
+    let letGo = () => {};
+    const typed = new Promise((resolve) => (letGo = () => resolve(undefined)));
+    let isMade = false;
+    await page.route(/\/checkout\/cart\/updatePost/, async (route) => {
+        const response = await route.fetch();
+        isMade = true;
+        await typed;
+        await route.fulfill({ response });
+    });
+    const update = async (quantity) => {
+        await fields.panel.evaluate((element) => element.setAttribute('data-before-update', ''));
+        await page.locator('input[data-role="cart-item-qty"]').fill(quantity);
+        await page.getByRole('button', { name: 'Update Shopping Cart' }).click();
+    };
+    await update('2');
+    await expect.poll(() => isMade).toBe(true);
+    await typeAndSee(fields, TEXT);
+    for (let key = 0; key < ', please.'.length; key++) {
+        await fields.text.press('ArrowLeft');
+    }
+    const caret = 'Ring twice'.length;
+    expect(await place(), 'before the new cart').toEqual({ field: 'order_comment_text', caret });
+    letGo();
+    await expect(page.locator('[data-before-update]')).toHaveCount(0);
+
+    const updated = await fieldsAreReady(page, testInfo.project.name);
+    // Without the fix this is what fails, with the field "": the browser has put the focus on nothing. If it passes
+    // without the fix (--break unfocused), Hyvä keeps the focus by itself.
+    expect(await place(), 'the shopper is still in the text field').toEqual({ field: 'order_comment_text', caret });
+    await expect(updated.text).toHaveValue(TEXT);
+    await page.keyboard.type(' today');
+    await expect(updated.text).toHaveValue('Ring twice today, please.');
+    await expect(updated.saved).toBeVisible();
+    await picture(testInfo, 'still-in-the-field', updated.panel);
+
+    // Who has left the field is not taken back to it.
+    await updated.text.blur();
+    await update('3');
+    await expect(page.locator('[data-before-update]')).toHaveCount(0);
+    await fieldsAreReady(page, testInfo.project.name);
+    expect((await place()).field, 'the shopper had left the text field').not.toBe('order_comment_text');
+    await page.reload();
+    await expectValues(await fieldsAreReady(page, testInfo.project.name), {
+        ...EMPTY,
+        text: 'Ring twice today, please.'
+    });
+    await expectClean(page, problems);
+});
+
+test('15 after the limit was lowered the shopper reads how much too long the comment is @M2MAP-1216', async ({
+    page
+}, testInfo) => {
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    await typeAndSee(fields, TEXT);
+    try {
+        const rows = {
+            _1: { value: 'door', label: '' },
+            _2: { value: '', label: '' },
+            _3: { value: 'neighbour', label: 'Leave with a neighbour' }
+        };
+        configure({ 'text/char_limit': '10', 'dropdown/values': JSON.stringify(rows) });
+        await page.reload();
+        const again = await fieldsAreReady(page, testInfo.project.name);
+        await expect(again.text).toHaveValue(TEXT);
+        await expect(again.tooLong, 'the shopper is told how much too long it is').toHaveText(
+            'Your comment is 9 character(s) too long. Please shorten it.'
+        );
+        await expect(again.counter).toBeHidden();
+        await picture(testInfo, 'too-long', again.panel, again.tooLong);
+        // An option without a label shows its value, and an empty row is no option.
+        await expect(again.option.locator('option')).toHaveText([EMPTY.label, 'door', 'Leave with a neighbour']);
+
+        await again.text.click();
+        await again.text.press('End');
+        for (let key = 0; key < ', please.'.length; key++) {
+            await again.text.press('Backspace');
+        }
+        await expect(again.text).toHaveValue('Ring twice');
+        await expect(again.tooLong).toBeHidden();
+        await expect(again.counter).toHaveText('0 characters remaining');
+        await expect(again.saved).toBeVisible();
+        await expectClean(page, problems);
+    } finally {
+        configure();
+    }
+});
+
+test('16 a save with an old form key gets the message of the store, not another page @M2MAP-1216', async ({
+    page
+}, testInfo) => {
+    const problems = await watch(page);
+    const fields = await cartOf(page, testInfo);
+    await page.route(
+        SAVE,
+        (route) =>
+            route.continue({ postData: String(route.request().postData()).replace(FORM_KEY, 'an0ther0form0key') }),
+        { times: 1 }
+    );
+    const answered = page.waitForResponse(SAVE);
+    await write(fields, TEXT);
+    const answer = await answered;
+    expect(answer.request().postData(), 'the key was changed').not.toContain(FORM_KEY);
+    expect(answer.status(), 'the store answers the save itself').toBe(200);
+    const { success, message } = await answer.json();
+    expect(success).toBe(false);
+    const shown = fields.panel.getByText(message, { exact: true });
+    await expect(shown).toBeVisible();
+    await expect(fields.failed).toHaveCount(0);
+    await picture(testInfo, 'old-form-key', fields.panel, shown);
+
+    // With the right key the same comment is saved.
+    await fields.text.blur();
+    await expect(fields.saved).toBeVisible();
     await expectClean(page, problems);
 });

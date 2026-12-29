@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# walk.sh [--install 249|248] [--base <checkout>] [--break old-templates|unregistered|unasked] [--minify] - the
+# walk.sh [--install 249|248] [--base <checkout>] [--break old-templates|unregistered|unasked|unfocused] [--minify] - the
 # walkthrough of the order comments on a Hyvä store, started on a developer machine: the rig gets the commit from GitHub
 # and runs it, and the run folder comes back. Commit and push first. Nothing is tested on this machine.
 #
@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 case $INSTALL in 249 | 248) ;; *) echo "unknown install $INSTALL" >&2; exit 2 ;; esac
-case $BREAK in - | old-templates | unregistered | unasked) ;; *) echo "unknown break $BREAK" >&2; exit 2 ;; esac
+case $BREAK in - | old-templates | unregistered | unasked | unfocused) ;; *) echo "unknown break $BREAK" >&2; exit 2 ;; esac
 [ "$BREAK" != unasked ] || [ -n "$BASE" ] || { echo "--break unasked needs --base" >&2; exit 2; }
 [ "$BREAK" = - ] || [ "$MINIFY" = 0 ] || { echo "--break and --minify are two runs" >&2; exit 2; }
 case ${UAT_KEEP:-0} in 0 | 1) ;; *) echo "UAT_KEEP is 0 or 1" >&2; exit 2 ;; esac

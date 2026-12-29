@@ -10,6 +10,9 @@ namespace BlueFairy\OrderCommentsHyva\Test\Unit\Template;
 
 use BlueFairy\OrderComments\Model\Config\ConfigProvider;
 use BlueFairy\OrderComments\Model\Quote\CurrentComment;
+use BlueFairy\OrderComments\ViewModel\Frontend\OrderComment;
+use BlueFairy\OrderCommentsHyva\ViewModel\CartMark;
+use BlueFairy\OrderCommentsHyva\ViewModel\CommentFields;
 use DOMDocument;
 use DOMXPath;
 use Hyva\Theme\ViewModel\HyvaCsp;
@@ -30,7 +33,7 @@ trait RendersTheTemplates
     /** @var int how often the last rendered template called registerInlineScript() */
     private int $registeredScripts = 0;
 
-    /** @return array<string, array{string}> */
+    /** @return array<string, array{string}> the templates with the fields */
     public static function bothTemplates(): array
     {
         return ['cart' => ['cart'], 'checkout' => ['checkout']];
@@ -38,7 +41,8 @@ trait RendersTheTemplates
 
     private static function pathOf(string $template): string
     {
-        return dirname(__DIR__, 3) . '/view/frontend/templates/' . $template . '/order-comment.phtml';
+        return dirname(__DIR__, 3) . '/view/frontend/templates/'
+            . ($template === 'order' ? 'order/view/comment.phtml' : $template . '/order-comment.phtml');
     }
 
     /**
@@ -54,7 +58,37 @@ trait RendersTheTemplates
         ?array $stored = ['', ''],
         ?string $path = null
     ): string {
-        $path ??= self::pathOf($template);
+        return $this->runTemplate($path ?? self::pathOf($template), $this->block($settings, $stored));
+    }
+
+    /**
+     * The section of the customer's order page.
+     *
+     * @param array{0: string|null, 1: string|null, 2?: string|null} $stored option, text and label of the option
+     * @param array{string, string} $labels of the two fields
+     * @param string|null $path another file to run in place of the template
+     */
+    private function renderOrder(
+        array $stored,
+        array $labels = ['Delivery preference', 'Order instructions'],
+        ?string $path = null
+    ): string {
+        $values = [
+            'hasAnyValue' => $stored[0] !== null || $stored[1] !== null,
+            'getDropdownValue' => $stored[0],
+            'getDropdownLabel' => $labels[0],
+            'getDropdownOptionLabel' => $stored[2] ?? $stored[0],
+            'getTextValue' => $stored[1],
+            'getTextLabel' => $labels[1],
+        ];
+
+        return $this->runTemplate($path ?? self::pathOf('order'), $this->blockWith([
+            'view_model' => $this->answering(OrderComment::class, $values),
+        ]));
+    }
+
+    private function runTemplate(string $path, object $block): string
+    {
         self::assertFileExists($path, 'the template moved - this test is measuring nothing');
 
         $instance = new ReflectionProperty(ObjectManager::class, '_instance');
@@ -73,7 +107,7 @@ trait RendersTheTemplates
         $csp = $this->hyvaCsp();
         ob_start();
         try {
-            $this->includeTemplate($path, $this->block($settings, $stored), new Escaper(), $this->viewModels($csp));
+            $this->includeTemplate($path, $block, new Escaper(), $this->viewModels($csp));
         } finally {
             $html = (string) ob_get_clean();
             $instance->setValue(null, $before);
@@ -90,7 +124,7 @@ trait RendersTheTemplates
      */
     private function includeTemplate(string $path, object $block, Escaper $escaper, object $viewModels): void
     {
-        // phpcs:ignore Magento2.Security.IncludeFile -- test only: runs one of this package's two templates; the path is built here, not from input
+        // phpcs:ignore Magento2.Security.IncludeFile -- test only: runs one of this package's templates; the path is built here, not from input
         include $path;
     }
 
@@ -126,11 +160,18 @@ trait RendersTheTemplates
 
             public function require(string $class): object
             {
-                if ($class !== HyvaCsp::class) {
-                    throw new LogicException('the template asked for ' . $class);
-                }
-
-                return $this->csp;
+                return match ($class) {
+                    HyvaCsp::class => $this->csp,
+                    // The real one: what it makes of the settings is on the page.
+                    CommentFields::class => new CommentFields(),
+                    CartMark::class => new class {
+                        public function get(): string
+                        {
+                            return 'mark-of-the-cart';
+                        }
+                    },
+                    default => throw new LogicException('the template asked for ' . $class),
+                };
             }
         };
     }
@@ -160,7 +201,13 @@ trait RendersTheTemplates
             }
         };
 
-        return new class (['view_model' => $config, 'comment_values' => $values]) {
+        return $this->blockWith(['view_model' => $config, 'comment_values' => $values]);
+    }
+
+    /** @param array<string, object|null> $data */
+    private function blockWith(array $data): object
+    {
+        return new class ($data) {
             /** @param array<string, object|null> $data */
             public function __construct(private readonly array $data)
             {
@@ -198,20 +245,32 @@ trait RendersTheTemplates
             'getCharLimit' => 120,
         ];
 
-        return new class ($settings) {
-            /** @param array<string, mixed> $settings */
-            public function __construct(private readonly array $settings)
+        return $this->answering(ConfigProvider::class, $settings);
+    }
+
+    /**
+     * A stand-in for $class that gives these answers, and refuses a method the installed class does not have.
+     *
+     * @param class-string $class
+     * @param array<string, mixed> $answers
+     */
+    private function answering(string $class, array $answers): object
+    {
+        return new class ($class, $answers) {
+            /** @param array<string, mixed> $answers */
+            public function __construct(private readonly string $class, private readonly array $answers)
             {
             }
 
             /** @param mixed[] $arguments */
             public function __call(string $name, array $arguments): mixed
             {
-                if (!method_exists(ConfigProvider::class, $name) || !array_key_exists($name, $this->settings)) {
-                    throw new LogicException('the template asked for ConfigProvider::' . $name . '()');
+                if (!method_exists($this->class, $name) || !array_key_exists($name, $this->answers)) {
+                    $asked = substr((string) strrchr($this->class, '\\'), 1);
+                    throw new LogicException('the template asked for ' . $asked . '::' . $name . '()');
                 }
 
-                return $this->settings[$name];
+                return $this->answers[$name];
             }
         };
     }

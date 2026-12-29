@@ -1,0 +1,38 @@
+<?php
+
+/**
+ * Copyright (c) 2026 Blue Fairy Development LLC. MIT licence; see LICENSE.txt.
+ *
+ * The order's comments on the customer's order page (Hyva).
+ *
+ * @var \Magento\Framework\View\Element\Template $block
+ * @var \Magento\Framework\Escaper $escaper
+ */
+
+declare(strict_types=1);
+
+/** @var \BlueFairy\OrderComments\ViewModel\Frontend\OrderComment|null $viewModel */
+$viewModel = $block->getData('view_model');
+// A theme's layout can declare this block again without its arguments. Then there is nothing to show.
+if ($viewModel === null || !$viewModel->hasAnyValue()) {
+    return;
+}
+
+$text = $viewModel->getTextValue();
+$lines = explode("\n", str_replace(["\r\n", "\r"], "\n", (string) $text));
+
+// escapeHtmlAttr, because escapeHtml leaves a typed "&amp;" as it is and the browser shows "&".
+?>
+<div class="bluefairy-order-comment mt-4">
+    <h2 class="text-lg font-semibold mb-2"><?= $escaper->escapeHtml(__('Order Comments')) ?></h2>
+    <dl>
+        <?php if ($viewModel->getDropdownValue() !== null): ?>
+            <dt class="font-semibold"><?= $escaper->escapeHtml($viewModel->getDropdownLabel()) ?></dt>
+            <dd class="mb-2 text-gray-600 break-words"><?= $escaper->escapeHtmlAttr((string) $viewModel->getDropdownOptionLabel()) ?></dd>
+        <?php endif; ?>
+        <?php if ($text !== null): ?>
+            <dt class="font-semibold"><?= $escaper->escapeHtml($viewModel->getTextLabel()) ?></dt>
+            <dd class="text-gray-600 break-words"><?php foreach ($lines as $number => $line): ?><?= /* @noEscape */ $number > 0 ? '<br>' : '' ?><?= $escaper->escapeHtmlAttr($line) ?><?php endforeach; ?></dd>
+        <?php endif; ?>
+    </dl>
+</div>
