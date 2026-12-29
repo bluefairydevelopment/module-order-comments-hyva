@@ -13,7 +13,7 @@ use Magento\Framework\DataObject;
 use Magento\Framework\View\Element\Block\ArgumentInterface;
 
 /**
- * A mark of the shopper's cart and its customer, without their numbers.
+ * A mark of the shopper's cart: a hash of its number and the customer's, not a secret.
  *
  * The cart page hands its last entry to the checkout inside the browser, and the checkout takes it only with the same
  * mark. The base module makes the same mark in BlueFairy\OrderComments\Model\Quote\CurrentComment, but only in its

@@ -37,7 +37,7 @@
 - A screen reader announces when the character limit is reached.
 - Cart page: an emptied required field no longer gets a red outline without an explanation. The cart may be left with an empty one; the order may not. A screen reader still announces the field as required.
 - Checkout: the fields are as wide as the place they are in, also with a long option on a narrow screen.
-- `composer.json` names `magento/module-quote` and `magento/module-checkout`, which the package uses, and its description names the cart page and the customer order page first.
+- `composer.json` names `magento/module-quote`, which the checkout template uses, and `magento/module-checkout`, from which the package reads the shopper's cart, and its description names the cart page and the customer order page first.
 - The README says what a theme with its own order page template must print for the comments to appear.
 - The text area no longer has a placeholder. Its label says what it is for.
 - The templates use only classes that the stylesheet of Hyvä's default theme has as delivered.

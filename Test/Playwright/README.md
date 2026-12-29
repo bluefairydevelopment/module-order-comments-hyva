@@ -133,6 +133,12 @@ default mode. The run also fails when Magento did not make and use the minified 
 The break `unasked` runs the tests of `order.spec.js` too, the others do not. A break runs in `hyva-strict` and `hyva-permissive`. The exit status is 0 only when exactly these tests failed.
 `summary.txt` then says `BREAK CAUGHT`, and names the failed tests under the totals. Anything else is not 0.
 
+`unasked` stops tests 6 and 7 of `order.spec.js` before they reach the checkout. What shows that they catch their fault is
+a run with `--base` at the commit before the checkout took anything over, `1270810`. On 29 December 2026, with this
+package at `8367539`, on install 249: in Luma both failed, in `hyva-strict` test 6 did, each at "the checkout shows what
+the shopper left", with the old text in the field. The other 35 tests that ran passed. The run then ended at its third
+failure, so test 7 did not run in `hyva-strict`.
+
 ## What it makes on the rig
 
 | | |
