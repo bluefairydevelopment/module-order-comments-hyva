@@ -1,6 +1,6 @@
 # Changelog — BlueFairy_OrderCommentsHyva
 
-## Unreleased
+## 1.2.3 — 2026-12-29
 
 ### Fixed
 - The customer's order page, and the page to print, show the comments in Hyvä's look, above the order information.
