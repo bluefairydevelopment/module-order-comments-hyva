@@ -18,6 +18,7 @@
 - Cart page: a save without an answer counts as failed after 20 seconds.
 - Cart page: when the store says why it refused a comment, for example because the cart has expired, the shopper sees that reason.
 - Cart page: a comment typed while the cart updates itself, for example after a new quantity, no longer disappears.
+- Cart page: a shopper who is typing when the cart updates itself goes on in the field at the same place.
 - Cart page: a line break counts as one character. A comment with line breaks could lose its end at the character limit, although the page said "Saved".
 - Cart page: "Saving..." and "Saved" no longer move the cart up and down. A longer message can still do so when it needs a second line, as on a phone.
 - The counter is announced with the text field, and required fields are marked with an asterisk.

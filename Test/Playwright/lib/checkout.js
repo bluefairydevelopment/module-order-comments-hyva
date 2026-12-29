@@ -96,7 +96,9 @@ async function logIn(page) {
     });
     expect(answer.status()).toBe(200);
     const known = await page.request.get('/customer/account/edit/');
-    expect(await known.text(), 'the customer is logged in').toContain(email);
+    // A visitor is sent to the login page instead. The page writes the @ as &#x40;, so only the part before it is looked for.
+    expect(new URL(known.url()).pathname, 'the customer is logged in').toBe('/customer/account/edit/');
+    expect(await known.text(), 'as the new customer').toContain(email.split('@')[0]);
 }
 
 /** The address, the shipping and the way to pay. Returns the comment fields, which are beside the last. */
