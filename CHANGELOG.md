@@ -34,7 +34,7 @@
 ### Changed
 - Cart page: the messages about a save are tied to the fields for screen readers, and the messages that a part of a comment could not be kept, or that a field shows what is saved in the cart, name the field.
 - A screen reader announces when the character limit is reached.
-- Cart page: an emptied required field no longer gets a red outline without an explanation. The cart may be left with an empty one; the order may not.
+- Cart page: an emptied required field no longer gets a red outline without an explanation. The cart may be left with an empty one; the order may not. A screen reader still announces the field as required.
 - Checkout: the fields are as wide as the place they are in, also with a long option on a narrow screen.
 - `composer.json` names `magento/module-quote`, which the checkout template uses, and its description names the cart page and the customer order page first.
 - The README says what a theme with its own order page template must print for the comments to appear.

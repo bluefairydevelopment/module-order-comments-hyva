@@ -251,7 +251,8 @@ class TheFieldsAreOrdinaryMarkupTest extends TestCase
                 'getDropdownValues' => [['value' => $value, 'label' => 'Ask me']],
             ]));
             self::assertSame(1, $page->query('//select')->length);
-            self::assertSame($expected, $page->query('//select[@required]')->length);
+            $mark = $template === 'cart' ? '@aria-required="true"' : '@required';
+            self::assertSame($expected, $page->query("//select[{$mark}]")->length);
         }
     }
 

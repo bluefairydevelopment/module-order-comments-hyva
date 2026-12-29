@@ -206,7 +206,13 @@ function open(
         }
 
         component.$root = {
-            dataset: { saveUrl: SAVE_URL, saveError: SAVE_ERROR, tooLong: TOO_LONG, limitReached: LIMIT_REACHED, ...dataset },
+            dataset: {
+                saveUrl: SAVE_URL,
+                saveError: SAVE_ERROR,
+                tooLong: TOO_LONG,
+                limitReached: LIMIT_REACHED,
+                ...dataset
+            },
             querySelector: (selector) => elements.find(({ name }) => selector === `[name="${name}"]`) || null,
             querySelectorAll: (selector) => {
                 assert.equal(selector, 'select, textarea');
@@ -692,7 +698,10 @@ test('cart: a message about what was entered names the field, or both', () => {
     const both = cart({ navigator: nobody, restored: { [DROPDOWN]: 'door', [TEXT]: 'Old text.' } });
 
     assert.deepEqual([one.status(), one.component.fieldNames], ['restored', 'Order instructions: ']);
-    assert.deepEqual([both.status(), both.component.fieldNames], ['restored', 'Delivery preference, Order instructions: ']);
+    assert.deepEqual(
+        [both.status(), both.component.fieldNames],
+        ['restored', 'Delivery preference, Order instructions: ']
+    );
     assert.equal(cart().component.fieldNames, '');
 });
 
